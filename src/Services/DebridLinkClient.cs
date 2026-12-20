@@ -15,14 +15,24 @@ public class DebridLinkClient : IDisposable
 
     private readonly HttpClient _client;
 
-    // API 不可用（无 key / 网络异常）时的兜底域名列表
+    // API 不可用（无 key / 网络异常）时的兜底域名列表，取自 downloader/domains 的现行列表（2026-12-20 核对），
+    // 只留论坛帖子里常见的网盘。nitroflare / fikper / mexa / filefactory 等早已不在 debrid-link 的列表里
     private static readonly string[] FallbackDomains =
     [
-        "katfile.com", "rapidgator.net", "rg.to", "mexa.sh", "mexashare.com",
-        "fikper.com", "ddownload.com", "1fichier.com", "turbobit.net",
-        "nitroflare.com", "hitfile.net", "uploady.io", "filefactory.com",
-        "mega.nz", "filespayout.com", "filepv.com",
+        "rapidgator.net", "rg.to", "rapidgator.asia",
+        "katfile.com", "katfile.cloud", "katfile.online", "katfile.vip", "katfile.ws",
+        "katfile.space", "katfile.biz", "katfile.co",
+        "1fichier.com", "turbobit.net", "hitfile.net", "uploady.io",
+        "mega.nz", "mega.co.nz", "mediafire.com", "pixeldrain.com", "gofile.io",
+        "drive.google.com", "workupload.com",
     ];
+
+    /// <summary>
+    /// debrid-link 的支持列表里有、实际却解析不了的网盘，一律当作不支持。
+    /// ddownload（ddl.to / ddownload.com）在 downloader/domains 与 downloader/hosts 里都列着、状态正常，
+    /// 提交链接却回 notDebrid（2026-12-14 RJ01790699 实测）——照列表放行只会多一个永远下不完的分卷。
+    /// </summary>
+    private static readonly string[] Unsupported = ["ddownload.com", "ddl.to"];
 
     private static List<string>? _domainCache;
     private static readonly object DomainLock = new();
@@ -191,7 +201,8 @@ public class DebridLinkClient : IDisposable
         {
             if (domains.Count > 0)
             {
-                _domainCache = domains.ConvertAll(d => d.ToLowerInvariant());
+                _domainCache = domains.ConvertAll(d => d.ToLowerInvariant())
+                    .FindAll(d => !Unsupported.Any(u => MatchesDomain(d, u)));
                 DomainsAreFallback = false;
             }
             else if (_domainCache == null || DomainsAreFallback)
@@ -207,6 +218,21 @@ public class DebridLinkClient : IDisposable
     /// <summary>链接所属域名是否被 debrid-link 支持。</summary>
     public static bool IsSupported(string url, List<string> domains)
     {
+        var host = HostOf(url);
+        if (host.Length == 0 || Unsupported.Any(u => MatchesDomain(host, u)))
+            return false;
+        return domains.Any(d => MatchesDomain(host, d));
+    }
+
+    /// <summary>链接的网盘在 <see cref="Unsupported"/> 里：不管拿到的是真实列表还是兜底列表，都确定解析不了。</summary>
+    public static bool IsKnownUnsupported(string url)
+    {
+        var host = HostOf(url);
+        return host.Length > 0 && Unsupported.Any(u => MatchesDomain(host, u));
+    }
+
+    private static string HostOf(string url)
+    {
         string host;
         try
         {
@@ -214,17 +240,12 @@ public class DebridLinkClient : IDisposable
         }
         catch (UriFormatException)
         {
-            return false;
+            return "";
         }
-        if (host.Length == 0)
-            return false;
-        if (host.StartsWith("www."))
-            host = host[4..];
-        foreach (var domain in domains)
-            if (host == domain || host.EndsWith("." + domain))
-                return true;
-        return false;
+        return host.StartsWith("www.") ? host[4..] : host;
     }
+
+    private static bool MatchesDomain(string host, string domain) => host == domain || host.EndsWith("." + domain);
 
     /// <summary>共用客户端不随实例释放；保留 IDisposable 只为兼容各处的 using 写法。</summary>
     public void Dispose() { }

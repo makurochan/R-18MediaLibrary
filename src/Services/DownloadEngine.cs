@@ -1718,7 +1718,10 @@ public static class DownloadEngine
     {
         var domains = DebridLinkClient.SupportedDomainsAsync().GetAwaiter().GetResult();
         // 只拿到兜底列表（接口没取到）时不下定论：「网盘不支持」是终结态，会让作品带着缺的分卷去解压入库。
-        // 交给 debrid 去解析，真不支持会以普通解析失败收场，可「全部重新解析」
+        // 交给 debrid 去解析，真不支持会以普通解析失败收场，可「全部重新解析」。
+        // 已知解析不了的网盘（DebridLinkClient.Unsupported）例外：兜底列表下也直接判不支持
+        if (DebridLinkClient.IsKnownUnsupported(url))
+            return false;
         return DebridLinkClient.DomainsAreFallback || DebridLinkClient.IsSupported(url, domains);
     }
 
