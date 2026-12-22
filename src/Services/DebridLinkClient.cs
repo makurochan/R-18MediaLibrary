@@ -134,6 +134,9 @@ public class DebridLinkClient : IDisposable
         return RequestAsync(HttpMethod.Post, "downloader/add", form);
     }
 
+    /// <summary>链接是含多个文件的网盘文件夹，不支持展开下载（本程序自定的错误码）。</summary>
+    internal const string FolderLinkError = "folderLink";
+
     /// <summary>提交网盘链接并返回 (结果, 错误码)：解析失败时 error 为 debrid-link 返回的错误码。</summary>
     public async Task<(JsonElement? Value, string? Error)> AddDownloadDetailedAsync(
         string url, string? password = null, CancellationToken ct = default)
@@ -155,7 +158,12 @@ public class DebridLinkClient : IDisposable
             Logger.Error($"debrid-link API 错误: downloader/add -> {error}");
             return (null, error);
         }
-        return (root.TryGetProperty("value", out var value) ? value.Clone() : null, null);
+        if (!root.TryGetProperty("value", out var value))
+            return (null, null);
+        // 提交的是网盘文件夹时 value 是数组：只有一个文件就取它，多个文件一行下载记录装不下
+        if (value.ValueKind == JsonValueKind.Array)
+            return value.GetArrayLength() == 1 ? (value[0].Clone(), null) : (null, FolderLinkError);
+        return (value.Clone(), null);
     }
 
     /// <summary>

@@ -202,6 +202,8 @@ public static class LinkChecker
     {
         if (string.IsNullOrEmpty(AppConfig.DebridApiKey))
             return true;  // 未配置中转，无法验证则不误判为失效
+        if (DebridQuota.PausedUntil(url) != null)
+            return true;  // 额度用尽：问了也只会报错，判断不了
         try
         {
             using var debrid = new DebridLinkClient();
@@ -209,8 +211,8 @@ public static class LinkChecker
             if (value is { } v && !string.IsNullOrEmpty(DlsiteApi.JStr(v, "downloadUrl")))
                 return true;  // 中转成功解析 → 有效
             // 仅在明确的"文件不存在/已失效"错误时判失效；限流/会员/不支持等无法判定 → 不拦截
-            return error is not ("fileNotFound" or "fileUnavailable" or "notFound"
-                or "fileError" or "fileNotAvailable");
+            // （fileNotAvailable 官方说明是「暂时不可用」，不算死链）
+            return error is not ("fileNotFound" or "fileUnavailable" or "notFound" or "fileError");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

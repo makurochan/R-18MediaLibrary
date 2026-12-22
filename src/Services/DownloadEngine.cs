@@ -66,14 +66,6 @@ public static class DownloadEngine
         CancelledWorks[workId] = now;
     }
 
-    // 因 debrid-link 流量用尽而暂停的网盘：host -> 预计流量重置的 UTC 时间；特殊键 "*" 表示账户总流量用尽
-    // （暂停所有论坛源解析）。到期后由流量重置监控线程把对应的已暂停分卷（'2' maxData/maxDataHost）
-    // 重新排队（'0'）自动续传。
-    private static readonly ConcurrentDictionary<string, DateTime> ExhaustedHosts = new();
-    private const string AccountKey = "*";
-    // 序列化流量用尽登记：避免多个下载线程同时命中流量用尽时重复请求 limits API、重复批量标记
-    private static readonly object ExhaustLock = new();
-
     // 领取任务与占位需原子进行，避免多个下载线程领到同一条记录
     private static readonly object ClaimLock = new();
 
@@ -484,6 +476,12 @@ public static class DownloadEngine
     }
 
     /// <summary>
+    /// 重新解析单独停止过的作品前解除停止标记：不解除的话，放回队列的分卷一开始下载就又被停成「已暂停」，
+    /// 白解析一次、按钮看着没反应。其余已暂停（'4'）的分卷不动。
+    /// </summary>
+    internal static void ClearPausedFlag(string workId) => PausedWorks.TryRemove(workId, out _);
+
+    /// <summary>
     /// 单独删除某作品：停止其下载，删除 download_list / works / work_genres 记录；
     /// 若文件仍在下载缓存目录则一并删除（不动已移入媒体库的文件）。
     /// </summary>
@@ -687,148 +685,19 @@ public static class DownloadEngine
             ("@e", error), ("@k", key));
     }
 
-    // ---------- debrid-link 流量用尽自动暂停 / 重置后自动续传 ----------
-
-    /// <summary>从下载链接取主机名（去 www. 前缀），失败返回空串。</summary>
-    private static string HostOf(string url)
-    {
-        try
-        {
-            var h = new Uri(url).Host.ToLowerInvariant();
-            return h.StartsWith("www.") ? h[4..] : h;
-        }
-        catch (Exception)
-        {
-            return "";
-        }
-    }
-
-    /// <summary>
-    /// 登记某网盘（maxDataHost）或账户总流量（maxData）已用尽：记录预计重置时间，并把该网盘下
-    /// （账户级则为所有论坛源）待下载的分卷一并标记为流量用尽('2')暂停，避免继续解析空耗流量。
-    /// 重置时间到后由 <see cref="TrafficResetLoop"/> 自动重新排队续传。
-    /// </summary>
-    private static void RegisterTrafficExhausted(string url, string error)
-    {
-        var key = error == "maxData" ? AccountKey : HostOf(url);
-        if (key.Length == 0)
-            return;
-        lock (ExhaustLock)
-        {
-            // 仅在尚未记录或已过期时请求一次 limits API 取重置时间，避免每条失败都打 API
-            if (!ExhaustedHosts.TryGetValue(key, out var existing) || existing <= DateTime.UtcNow)
-            {
-                var seconds = FetchResetSeconds();
-                var resetUtc = DateTime.UtcNow.AddSeconds(seconds > 0 ? seconds : 3600);
-                ExhaustedHosts[key] = resetUtc;
-                Logger.Warning(
-                    $"debrid-link {(key == AccountKey ? "账户总流量" : key)} 流量用尽，暂停下载，" +
-                    $"预计 {resetUtc.ToLocalTime():yyyy-MM-dd HH:mm} 重置后自动继续");
-            }
-            PauseHostDownloads(key, error);
-        }
-    }
-
-    /// <summary>把某网盘（账户级则为所有论坛源）当前待下载('0')的分卷标记为流量用尽('2')暂停。</summary>
-    private static void PauseHostDownloads(string key, string error)
-    {
-        // 站点源（asmr / fanbox / fantia / ehentai / pixiv）不经 debrid-link，不受其流量限制，不参与暂停
-        var rows = Db.Select(
-            "SELECT \"UUID\", \"url\" FROM \"download_list\" WHERE \"status\" = '0' " +
-            "AND (\"source\" IS NULL OR \"source\" NOT IN ('asmr', 'fanbox', 'ehentai', 'pixiv', 'fantia'))");
-        foreach (var r in rows ?? [])
-        {
-            var url = r[1] as string ?? "";
-            if (key == AccountKey || HostOf(url) == key)
-                SetParseFailed(r[0] as string ?? "", error);
-        }
-    }
-
-    /// <summary>查询 debrid-link 距离下载流量重置的秒数（失败或无数据返回 0）。</summary>
-    private static double FetchResetSeconds()
-    {
-        try
-        {
-            JsonElement? value;
-            using (var client = new DebridLinkClient())
-                value = client.DownloadLimitsAsync().GetAwaiter().GetResult();
-            if (value is { } v && v.ValueKind == JsonValueKind.Object &&
-                v.TryGetProperty("nextResetSeconds", out var reset) &&
-                reset.ValueKind == JsonValueKind.Object &&
-                reset.TryGetProperty("value", out var rv) &&
-                rv.ValueKind == JsonValueKind.Number)
-                return rv.GetDouble();
-        }
-        catch (Exception e)
-        {
-            Logger.Error(e, "查询流量重置时间");
-        }
-        return 0;
-    }
-
-    /// <summary>
-    /// 流量重置监控：每分钟检查因流量用尽而暂停的网盘，重置时间已到的把其暂停分卷（'2'）重新排队（'0'）
-    /// 供下载线程重新解析续传；若仍未真正重置会再次失败并以新的重置时间重新登记，自我修正。
-    /// </summary>
-    private static void TrafficResetLoop()
-    {
-        while (!_stopRequested)
-        {
-            for (var i = 0; i < 60 && !_stopRequested; i++)
-                Thread.Sleep(1000);
-            if (_stopRequested)
-                return;
-            if (ExhaustedHosts.IsEmpty)
-                continue;
-            var now = DateTime.UtcNow;
-            foreach (var kv in ExhaustedHosts)
-            {
-                if (kv.Value > now)
-                    continue;
-                if (ExhaustedHosts.TryRemove(kv.Key, out _))
-                    RequeueExhausted(kv.Key);
-            }
-        }
-    }
-
-    /// <summary>把某网盘（账户级则为所有论坛源）因流量用尽而暂停('2')的分卷重新排队('0')续传。</summary>
-    private static void RequeueExhausted(string key)
-    {
-        var err = key == AccountKey ? "maxData" : "maxDataHost";
-        var rows = Db.Select(
-            "SELECT \"UUID\", \"url\" FROM \"download_list\" WHERE \"status\" = '2' AND \"error\" = @e",
-            ("@e", err));
-        var count = 0;
-        foreach (var r in rows ?? [])
-        {
-            var url = r[1] as string ?? "";
-            if (key != AccountKey && HostOf(url) != key)
-                continue;
-            Db.Execute(
-                "UPDATE \"download_list\" SET \"status\" = '0', \"error\" = NULL WHERE \"UUID\" = @k",
-                ("@k", r[0] as string ?? ""));
-            count++;
-        }
-        if (count > 0)
-        {
-            Logger.Info(
-                $"debrid-link {(key == AccountKey ? "账户总流量" : key)} 流量已重置，" +
-                $"重新排队 {count} 个分卷继续下载");
-            Start();  // 引擎若已空闲退出，确保重新拉起下载线程
-        }
-    }
-
     /// <summary>
     /// 从队列原子地领取一条属于该车道的待下载任务并立即标记为下载中；无任务返回 null。
     /// 按 download_list.lane 筛（由 <see cref="FillLanes"/> 补齐），跳过还没到重试时间的行（<see cref="RetryNotBefore"/>）。
     /// FreeHost：论坛源在 debrid-link 不可用时走网盘免费下载，领到的那个网盘的预约位（空串 = 该网盘不支持免费下载）；
     /// 其余情况为 null。非 null 时用完必须 <see cref="FreeHostDownloader.Release"/>。
+    /// debrid-link 额度用尽的网盘（或整个账户）在重置前一律跳过，行留在等待状态，到点自然领走（<see cref="DebridQuota"/>）。
     /// </summary>
     private static (string Key, string WorkId, string Url, string Source, string SubPath, string Account, string? FreeHost)?
         ClaimNext(string lane)
     {
         // 要不要走免费下载会按需问一次 debrid-link，放在锁外，免得卡住其它车道领任务
         var free = lane == DownloadLanes.AnimeSharing && FreeHostDownloader.Active;
+        var quota = lane == DownloadLanes.AnimeSharing && !free && DebridQuota.Sweep();
         lock (ClaimLock)
         {
             var now = DateTime.UtcNow;
@@ -836,8 +705,8 @@ public static class DownloadEngine
                 if (kv.Value <= now)
                     RetryNotBefore.TryRemove(kv);
             // 正在等重试的行可能排在最前面，多取这么几行就一定能越过它们；
-            // 免费下载要逐行看网盘是否在等间隔，不设上限
-            var limit = free ? "" : $" LIMIT {RetryNotBefore.Count + 1}";
+            // 免费下载要逐行看网盘是否在等间隔、额度用尽要逐行看是哪个网盘，不设上限
+            var limit = free || quota ? "" : $" LIMIT {RetryNotBefore.Count + 1}";
             var rows = Db.Select(
                 "SELECT \"UUID\", \"work_id\", \"url\", \"source\", \"sub_path\", \"account\" FROM \"download_list\" " +
                 "WHERE \"status\" = '0' AND \"lane\" = @l ORDER BY rowid" + limit, ("@l", lane));
@@ -845,6 +714,9 @@ public static class DownloadEngine
             var row = rows?.FirstOrDefault(r =>
             {
                 if (RetryNotBefore.TryGetValue(r[0] as string ?? "", out var at) && at > now)
+                    return false;
+                // debrid-link 额度用尽：停着的网盘跳过，别的网盘照常下
+                if (quota && DebridQuota.PausedUntil(r[2] as string ?? "") != null)
                     return false;
                 // 免费下载：正在等间隔的网盘跳过，先下别的网盘
                 return !free || FreeHostDownloader.TryReserve(r[2] as string ?? "", out freeHost);
@@ -1189,6 +1061,12 @@ public static class DownloadEngine
     private const int MaxThrottleRetries = 10;
     private static readonly ConcurrentDictionary<string, int> ThrottleCounts = new();
 
+    /// <summary>debrid-link 的暂时性错误隔多久再解析一次（次数与限流共用 <see cref="ThrottleCounts"/>）。</summary>
+    private static readonly TimeSpan TransientRetryDelay = TimeSpan.FromMinutes(5);
+
+    private static bool IsTransientDebridError(string? error) =>
+        error is "fileNotAvailable" or "maintenanceHost" or "internalError" or "server_error" or "freeServerOverload";
+
     /// <summary>
     /// 下载失败后的去向：重试次数没用完就放回队列（'0'，断点续传），用完则标记失败（'2' + retryFailed）停下，
     /// 等用户「全部重新解析」。不设上限的话，一个永远下不动的文件会让线程 5 秒一轮地一直空转。
@@ -1380,9 +1258,25 @@ public static class DownloadEngine
                             SetStatus(key, "0");
                             continue;
                         }
-                        // 流量用尽：暂停该网盘（或账户级全部论坛源）下载，等流量重置后自动继续
-                        if (parseError is "maxData" or "maxDataHost")
-                            RegisterTrafficExhausted(url, parseError);
+                        // 额度用尽：该网盘（或整个账户）停到重置时间，行放回队列等着，到点自动继续
+                        if (DebridQuota.IsLimitError(parseError) && DebridQuota.Register(url, parseError!))
+                        {
+                            SetStatus(key, "0");
+                            continue;
+                        }
+                        // 网盘维护、文件暂不可用、服务端内部错误：官方说明是稍后再试，不当成死链
+                        if (IsTransientDebridError(parseError))
+                        {
+                            var n = ThrottleCounts.AddOrUpdate(key, 1, (_, c) => c + 1);
+                            if (n <= MaxThrottleRetries)
+                            {
+                                Logger.Warning($"{workId} {parseError} 为暂时性错误，{TransientRetryDelay.TotalMinutes:F0} 分钟后重试" +
+                                               $"（{n}/{MaxThrottleRetries}）");
+                                RequeueAfter(key, TransientRetryDelay);
+                                continue;
+                            }
+                            ThrottleCounts.TryRemove(key, out _);
+                        }
                         SetParseFailed(key, parseError);
                         continue;
                     }
@@ -1602,10 +1496,11 @@ public static class DownloadEngine
         // 上次运行中断时遗留的"下载中"任务重新排队，靠断点续传从已下载部分继续
         Db.Execute("UPDATE \"download_list\" SET \"status\" = '0' WHERE \"status\" = '3'");
 
-        // 上次因流量用尽而暂停的分卷（'2' maxData/maxDataHost）：内存暂停状态随重启丢失，
-        // 一律重新排队重试——流量若已重置则直接续传，否则再次失败并以新的重置时间重新暂停（自我修正）
+        // 旧版把额度用尽的分卷记成失败（'2'）：放回队列，该停的由 DebridQuota 在领取时拦下
         Db.Execute(
-            "UPDATE \"download_list\" SET \"status\" = '0', \"error\" = NULL WHERE \"status\" = '2' AND \"error\" IN ('maxData', 'maxDataHost')");
+            "UPDATE \"download_list\" SET \"status\" = '0', \"error\" = NULL WHERE \"status\" = '2' " +
+            $"AND \"error\" IN ({string.Join(", ", DebridQuota.LimitErrors.Select((_, i) => "@e" + i))})",
+            DebridQuota.LimitErrors.Select((c, i) => ("@e" + i, (object?)c)).ToArray());
 
         // 以前因 debrid-link Key 失效 / 会员到期而解析失败的论坛源分卷：开着网盘免费下载就重新排队，
         // 领取时会按 debrid-link 当下的状态决定走中转还是免费下载
@@ -1654,9 +1549,6 @@ public static class DownloadEngine
             Logger.Info($"{id} 停在「已下载」、仍在下载缓存目录里，重新触发收尾");
             FinalizeBySource(id, row[1] as string ?? "");
         }
-
-        // 流量重置监控线程：网盘流量用尽暂停后，到重置时间自动把暂停分卷重新排队续传
-        new Thread(TrafficResetLoop) { IsBackground = true, Name = "traffic-reset-monitor" }.Start();
 
         // 每个下载源一组线程，各领各的队列：不同站点之间并行下载，互不排队。
         // 线程数设置是「每个下载源」的并发数；总带宽仍受全局限速约束。
@@ -2090,6 +1982,7 @@ public static class DownloadEngine
     public static bool StartByUser()
     {
         _userPaused = false;
+        DebridQuota.Clear();   // 用户可能刚续费 / 加了额度：立刻再试，没恢复的话会重新停下
         return Start();
     }
 

@@ -426,6 +426,22 @@ public static class I18n
         ["超链接数"] = new() { ["zh_TW"] = "超連結數", ["ja"] = "リンク数超過", ["en"] = "Too many links" },
         // 网盘免费下载（debrid-link 不可用时，见 FreeHostDownloader）
         ["免费间隔 {time}"] = new() { ["zh_TW"] = "免費間隔 {time}", ["ja"] = "無料待機 {time}", ["en"] = "Free wait {time}" },
+        // debrid-link 额度用尽自动暂停、暂时性错误（见 DebridQuota）
+        ["流量重置 {time}"] = new() { ["zh_TW"] = "流量重置 {time}", ["ja"] = "枠リセット {time}", ["en"] = "Quota resets {time}" },
+        ["暂不可用"] = new() { ["zh_TW"] = "暫不可用", ["ja"] = "一時利用不可", ["en"] = "Temporarily unavailable" },
+        ["文件夹链接"] = new() { ["zh_TW"] = "資料夾連結", ["ja"] = "フォルダーリンク", ["en"] = "Folder link" },
+        ["网盘或 debrid-link 暂时不可用，已多次重试（可稍后点「全部重新解析」再试）"] = new()
+        {
+            ["zh_TW"] = "網盤或 debrid-link 暫時不可用，已多次重試（可稍後點「全部重新解析」再試）",
+            ["ja"] = "ホストまたは debrid-link が一時的に利用できません。複数回再試行しました（後で「すべて再解析」で再試行できます）",
+            ["en"] = "The host or debrid-link is temporarily unavailable after several retries (use \"Re-parse all\" later)"
+        },
+        ["链接是含多个文件的网盘文件夹，不支持直接下载"] = new()
+        {
+            ["zh_TW"] = "連結是含多個檔案的網盤資料夾，不支援直接下載",
+            ["ja"] = "複数ファイルを含むフォルダーリンクのため、直接ダウンロードできません",
+            ["en"] = "The link is a folder with multiple files, which can't be downloaded directly"
+        },
         ["验证未通过"] = new() { ["zh_TW"] = "驗證未通過", ["ja"] = "認証失敗", ["en"] = "Captcha failed" },
         ["浏览器不可用"] = new() { ["zh_TW"] = "瀏覽器不可用", ["ja"] = "ブラウザ不可", ["en"] = "No browser" },
         ["免费下载失败"] = new() { ["zh_TW"] = "免費下載失敗", ["ja"] = "無料DL失敗", ["en"] = "Free DL failed" },

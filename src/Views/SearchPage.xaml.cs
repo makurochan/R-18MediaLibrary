@@ -1393,14 +1393,20 @@ public partial class SearchPage : UserControl
             _downSyncTimer.Stop();
             return;
         }
-        var rows = Db.Select("SELECT \"work_id\", \"status\", \"error\" FROM \"download_list\"");
+        var rows = Db.Select("SELECT \"work_id\", \"status\", \"error\", \"url\" FROM \"download_list\"");
         var groups = new Dictionary<string, List<(string Status, string? Error)>>();
+        var waiting = new Dictionary<string, List<string>>();   // 等待中的分卷链接：判是否全在等免费间隔 / 额度重置
         foreach (var row in rows ?? [])
         {
             var wid = row[0] as string ?? "";
             if (!groups.TryGetValue(wid, out var list))
                 groups[wid] = list = [];
             list.Add((row[1] as string ?? "", row[2] as string));
+            if (row[1] as string != "0")
+                continue;
+            if (!waiting.TryGetValue(wid, out var urls))
+                waiting[wid] = urls = [];
+            urls.Add(row[3] as string ?? "");
         }
         // 已不在下载列表、但此前处于活动角标的作品需回查 works 最终状态：
         // 先收集全部再一次性批量 IN 查询，避免逐作品 Db.Scalar 的 N+1。
@@ -1411,7 +1417,8 @@ public partial class SearchPage : UserControl
         {
             if (groups.TryGetValue(item.WorkId, out var items))
             {
-                var (text, color) = AggregateStatus(item.WorkId, items);
+                var (text, color) = AggregateStatus(item.WorkId, items,
+                    waiting.TryGetValue(item.WorkId, out var urls) ? DownloadWait.ForAll(urls) : null);
                 item.DownText = text;
                 item.DownBrush = BrushOf(color);
                 item.DownActive = true;
@@ -1437,7 +1444,7 @@ public partial class SearchPage : UserControl
 
     /// <summary>下载列表按番号聚合出一行显示状态（镜像下载页 DownloadPage.AggregateStatus）。</summary>
     private static (string Text, string Color) AggregateStatus(
-        string workId, List<(string Status, string? Error)> items)
+        string workId, List<(string Status, string? Error)> items, DownloadWait? wait = null)
     {
         var statuses = items.Select(i => i.Status).ToList();
         var done = statuses.Count(s => s == "1");
@@ -1446,6 +1453,8 @@ public partial class SearchPage : UserControl
         // 自动下载的占位行：'5' 正在找下载源、'6' 没找到（同下载页的聚合状态）
         if (statuses.Contains("5"))
             return (I18n.Tr("搜索可用下载连接"), "#facc15");
+        if (statuses.Contains("0") && wait is { } wt)
+            return ($"{DownloadPage.WaitText(wt)} {done}/{statuses.Count}", "#facc15");
         if (statuses.Contains("0"))
             return (I18n.Format(I18n.Tr("等待下载 {done}/{total}"), ("done", done), ("total", statuses.Count)), "#facc15");
         if (statuses.Contains("4"))

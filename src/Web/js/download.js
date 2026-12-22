@@ -168,7 +168,8 @@ function dlSumOf(s) {
   const part = (n, text, cls) => { if (n) sum.appendChild(el('span', cls, `${text} ${n}`)); };
   part(s.downloading, '下载中', 'on');
   part(s.waiting, '等待', 'wait');
-  if (s.freeWait) sum.appendChild(el('span', 'wait', `免费间隔 ${s.freeWait}`));
+  // 等待的全在等网盘免费间隔 / debrid-link 额度重置：「免费间隔 HH:mm」「流量重置 HH:mm」
+  if (s.waitText) sum.appendChild(el('span', 'wait', s.waitText));
   part(s.failed, '失败', 'bad');
   sum.appendChild(el('span', null, `已完成 ${s.done}/${s.files}`));
   sum.appendChild(el('span', null, `${s.works} 个作品`));

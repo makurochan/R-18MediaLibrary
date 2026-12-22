@@ -576,10 +576,6 @@ public partial class DownloadPage : UserControl
                 if (usage.TryGetProperty("current", out var cur) &&
                     cur.ValueKind == JsonValueKind.Number)
                     current = cur.GetDouble();
-                // 逐网盘用量：debrid-link 免费账户按网盘计流量，域名键（含'.'）即该网盘用量百分比
-                foreach (var prop in usage.EnumerateObject())
-                    if (prop.Name.Contains('.') && prop.Value.ValueKind == JsonValueKind.Number)
-                        _hostUsage[prop.Name] = prop.Value.GetDouble();
             }
             if (v.TryGetProperty("nextResetSeconds", out var reset) &&
                 reset.ValueKind == JsonValueKind.Object &&
@@ -587,6 +583,8 @@ public partial class DownloadPage : UserControl
                 rv.ValueKind == JsonValueKind.Number)
                 resetSeconds = rv.GetDouble();
         }
+        foreach (var (host, pct) in DebridUsageCache.HostUsage(value))
+            _hostUsage[host] = pct;
         _usagePercent = current;
         _usageReset = resetSeconds;
         if (current is null)
@@ -639,9 +637,13 @@ public partial class DownloadPage : UserControl
         catch (Exception) { return raw; }
     }
 
+    /// <summary>「免费间隔 HH:mm」/「流量重置 HH:mm」（同 Web 的 DownloadWait.Text，这里经 Tr 翻译）。</summary>
+    internal static string WaitText(DownloadWait wait) =>
+        I18n.Format(I18n.Tr(wait.Template), ("time", wait.TimeText));
+
     /// <summary>作品卡的聚合状态（同 Web 的 AggregateStatus，这里经 Tr 翻译）。只为看得见的作品卡算。</summary>
     private static (string Text, string Color) AggregateStatus(
-        string workId, IReadOnlyList<DownloadListSnapshot.FileRow> items, DateTime? freeUntil = null)
+        string workId, IReadOnlyList<DownloadListSnapshot.FileRow> items, DownloadWait? wait = null)
     {
         var done = 0;
         bool has3 = false, has5 = false, has0 = false, has4 = false, has6 = false;
@@ -660,10 +662,9 @@ public partial class DownloadPage : UserControl
                 ("done", done), ("total", items.Count)), "#60a5fa");
         if (has5)
             return (I18n.Tr("搜索可用下载连接"), "#facc15");
-        // 等待的分卷全在等网盘免费间隔：写出几点轮到，免得以为卡住了（同文件行）
-        if (has0 && freeUntil is { } until)
-            return (I18n.Format(I18n.Tr("免费间隔 {time}"), ("time", until.ToString("HH:mm")))
-                + $" {done}/{items.Count}", "#facc15");
+        // 等待的分卷全在等网盘免费间隔 / 额度重置：写出几点轮到，免得以为卡住了（同文件行）
+        if (has0 && wait is { } wt)
+            return (WaitText(wt) + $" {done}/{items.Count}", "#facc15");
         if (has0)
             return (I18n.Format(I18n.Tr("等待下载 {done}/{total}"),
                 ("done", done), ("total", items.Count)), "#facc15");
@@ -805,10 +806,8 @@ public partial class DownloadPage : UserControl
             sections.Add(new SectionView(s.Key, I18n.Tr(s.Label),
                 c.Downloading > 0 ? $"{I18n.Tr("下载中")} {c.Downloading}" : "",
                 c.Waiting > 0 ? $"{I18n.Tr("等待")} {c.Waiting}" : "",
-                // 等待的分卷全在等网盘免费间隔时，写出最早几点轮到（同 Web 的 freeWait）
-                FreeHostDownloader.WaitingUntilAll(s.WaitingUrls) is { } fw
-                    ? I18n.Format(I18n.Tr("免费间隔 {time}"), ("time", fw.ToString("HH:mm")))
-                    : "",
+                // 等待的分卷全在等网盘免费间隔 / 额度重置时，写出最早几点轮到（同 Web 的 waitText）
+                DownloadWait.ForAll(s.WaitingUrls) is { } wt ? WaitText(wt) : "",
                 c.Failed > 0 ? $"{I18n.Tr("失败")} {c.Failed}" : "",
                 $"{I18n.Tr("已完成")} {c.Done}/{c.Files}",
                 I18n.Format(I18n.Tr("{count} 个作品"), ("count", s.Works.Count.ToString())),
@@ -843,7 +842,7 @@ public partial class DownloadPage : UserControl
 
     private static WorkView BuildWork(DownloadListSnapshot.Work w, bool withFiles)
     {
-        var (aggText, aggColor) = AggregateStatus(w.Id, w.Files, FreeHostDownloader.WaitingUntilAll(w.WaitingUrls));
+        var (aggText, aggColor) = AggregateStatus(w.Id, w.Files, DownloadWait.ForAll(w.WaitingUrls));
         var totalPct = 0;
         foreach (var f in w.Files)
             totalPct += DownloadListSnapshot.FileProgress(f).Pct;
@@ -889,9 +888,9 @@ public partial class DownloadPage : UserControl
             // 已完成、但存的是源站预览图而非原图
             else if (f.Status == "1" && DownloadEngine.IsThumb(f.Error))
                 text = I18n.Tr("已完成（预览图）");
-            // 网盘免费下载在等该网盘的下载间隔：写出几点轮到它，免得以为卡住了
-            else if (f.Status == "0" && FreeHostDownloader.WaitingUntil(f.Url) is { } until)
-                text = I18n.Format(I18n.Tr("免费间隔 {time}"), ("time", until.ToString("HH:mm")));
+            // 在等网盘免费下载的间隔 / debrid-link 额度重置：写出几点轮到它，免得以为卡住了
+            else if (f.Status == "0" && DownloadWait.For(f.Url) is { } wait)
+                text = WaitText(wait);
             // asmr 直链有作品内目录层级（sub_path 含子目录），用于构建目录树；
             // 论坛源无 sub_path，回退到 URL 解码后的文件名（位于根层级）
             var rel = string.IsNullOrEmpty(f.SubPath) ? FileNameOf(f.Url) : f.SubPath!;
@@ -1267,6 +1266,9 @@ public partial class DownloadPage : UserControl
                 => I18n.Tr("该网盘需要会员或已停用"),
             "fileNotFound" or "fileUnavailable" or "notFound" or "fileError"
                 => I18n.Tr("文件已失效或被删除"),
+            "fileNotAvailable" or "maintenanceHost" or "internalError" or "server_error" or "freeServerOverload"
+                => I18n.Tr("网盘或 debrid-link 暂时不可用，已多次重试（可稍后点「全部重新解析」再试）"),
+            DebridLinkClient.FolderLinkError => I18n.Tr("链接是含多个文件的网盘文件夹，不支持直接下载"),
             // fanbox 投稿正文里的谷歌网盘链接（见 GoogleDriveClient）
             GoogleDriveClient.QuotaError => I18n.Tr("该文件的谷歌网盘下载配额已用尽，通常 24 小时后恢复"),
             GoogleDriveClient.GoneError => I18n.Tr("谷歌网盘文件已失效、被删除或未公开分享"),
@@ -1287,15 +1289,14 @@ public partial class DownloadPage : UserControl
         };
     }
 
-    /// <summary>该失败错误码是否为 debrid-link 流量额度用尽（maxData=账户级，maxDataHost=单网盘级）。</summary>
-    internal static bool IsTrafficError(string? error) => error is "maxData" or "maxDataHost";
-
     /// <summary>把 debrid-link 解析失败错误码翻译成简短状态标签（用于状态列；完整说明见 MapParseError）。</summary>
     internal static string ParseErrorLabel(string? raw) => raw switch
     {
         "skipped" => I18n.Tr("源站无此文件"),
         "maxData" or "maxDataHost" => I18n.Tr("流量用尽"),
         "fileNotFound" or "fileUnavailable" or "notFound" or "fileError" => I18n.Tr("文件失效"),
+        "fileNotAvailable" or "maintenanceHost" or "internalError" or "server_error" or "freeServerOverload" => I18n.Tr("暂不可用"),
+        DebridLinkClient.FolderLinkError => I18n.Tr("文件夹链接"),
         GoogleDriveClient.QuotaError => I18n.Tr("云盘限额"),
         GoogleDriveClient.GoneError => I18n.Tr("云盘文件失效"),
         GoogleDriveClient.FetchError => I18n.Tr("云盘连不上"),
@@ -1317,42 +1318,6 @@ public partial class DownloadPage : UserControl
         _ => I18n.Tr("解析失败"),
     };
 
-    /// <summary>从下载链接取主机名（去 www. 前缀），失败返回空串。</summary>
-    private static string HostOf(string url)
-    {
-        try
-        {
-            var h = new Uri(url).Host.ToLowerInvariant();
-            return h.StartsWith("www.") ? h[4..] : h;
-        }
-        catch (Exception)
-        {
-            return "";
-        }
-    }
-
-    /// <summary>当前下载列表中因流量用尽而解析失败的网盘：AccountFull=账户总流量用尽(maxData)，Hosts=各单网盘(maxDataHost)。</summary>
-    private static (bool AccountFull, List<string> Hosts) ExhaustedHosts()
-    {
-        var rows = Db.Select(
-            "SELECT DISTINCT \"url\", \"error\" FROM \"download_list\" WHERE \"status\" = '2' AND \"error\" IN ('maxData', 'maxDataHost')");
-        var accountFull = false;
-        var hosts = new List<string>();
-        foreach (var r in rows ?? [])
-        {
-            var err = r[1] as string ?? "";
-            if (err == "maxData")
-                accountFull = true;
-            else
-            {
-                var h = HostOf(r[0] as string ?? "");
-                if (h.Length > 0 && !hosts.Contains(h))
-                    hosts.Add(h);
-            }
-        }
-        return (accountFull, hosts);
-    }
-
     /// <summary>点击顶部"使用量"：弹出各网盘流量详情，标出流量已用尽的网盘。</summary>
     private void Usage_Click(object sender, MouseButtonEventArgs e)
     {
@@ -1373,8 +1338,8 @@ public partial class DownloadPage : UserControl
                 sb.Append($"    {kv.Key}  {(int)Math.Round(kv.Value)}%\n");
             sb.Append('\n');
         }
-        // 依据实际解析失败记录列出已用尽流量的网盘（无论 API 是否提供逐网盘数据都可靠）
-        var (accountFull, hosts) = ExhaustedHosts();
+        // 解析时实际撞到额度、正停着等重置的网盘（同 Web 的 /api/usage）
+        var (accountFull, hosts) = DebridQuota.Exhausted();
         if (accountFull || hosts.Count > 0)
         {
             sb.Append(I18n.Tr("流量已用尽的网盘：")).Append('\n');

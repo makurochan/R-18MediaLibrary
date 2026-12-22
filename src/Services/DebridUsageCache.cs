@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading.Tasks;
 using R18MediaLibrary.Core;
@@ -33,6 +34,31 @@ public static class DebridUsageCache
             _key = key;
             return _inflight = FetchAsync(key);
         }
+    }
+
+    /// <summary>
+    /// 各网盘今日用量百分比（downloader/limits 的 hosters：只列出今天用过的网盘）。
+    /// 流量（daySize）与链接数（dayCount）哪个先到顶就停，故取两者中较高的。
+    /// </summary>
+    public static List<(string Host, double Percent)> HostUsage(JsonElement? value)
+    {
+        var list = new List<(string, double)>();
+        if (value is not { ValueKind: JsonValueKind.Object } v ||
+            !v.TryGetProperty("hosters", out var hosters) || hosters.ValueKind != JsonValueKind.Array)
+            return list;
+        foreach (var h in hosters.EnumerateArray())
+        {
+            var name = DlsiteApi.JStr(h, "name");
+            if (name.Length > 0)
+                list.Add((name, Math.Max(Percent(h, "daySize"), Percent(h, "dayCount"))));
+        }
+        return list;
+
+        static double Percent(JsonElement host, string prop) =>
+            host.TryGetProperty(prop, out var p) && p.ValueKind == JsonValueKind.Object &&
+            p.TryGetProperty("current", out var c) && c.ValueKind == JsonValueKind.Number &&
+            p.TryGetProperty("value", out var m) && m.ValueKind == JsonValueKind.Number && m.GetDouble() > 0
+                ? c.GetDouble() * 100 / m.GetDouble() : 0;
     }
 
     private static async Task<JsonElement?> FetchAsync(string key)

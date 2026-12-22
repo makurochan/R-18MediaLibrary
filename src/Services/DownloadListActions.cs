@@ -186,6 +186,8 @@ public static class DownloadListActions
     public static void ReparseAll()
     {
         using var _snap = DownloadListSnapshot.InvalidateOnExit();
+        foreach (var r in Db.Select("SELECT DISTINCT \"work_id\" FROM \"download_list\" WHERE \"status\" = '2'") ?? [])
+            DownloadEngine.ClearPausedFlag(r[0] as string ?? "");
         Db.Execute("UPDATE \"download_list\" SET \"status\" = '0', \"error\" = NULL WHERE \"status\" = '2'");
         RequeueNoLink(Db.Select("SELECT \"UUID\", \"work_id\" FROM \"download_list\" WHERE \"status\" = '6'"));
         // 上次退出时还没轮到解析的占位行（'5'）也一并重新排队（已在排队的不会重复）
@@ -203,6 +205,7 @@ public static class DownloadListActions
         if (string.IsNullOrEmpty(workId))
             return;
         using var _snap = DownloadListSnapshot.InvalidateOnExit();
+        DownloadEngine.ClearPausedFlag(workId);
         Db.Execute("UPDATE \"download_list\" SET \"status\" = '0', \"error\" = NULL WHERE \"work_id\" = @w AND \"status\" = '2'",
             ("@w", workId));
         RequeueNoLink(Db.Select("SELECT \"UUID\", \"work_id\" FROM \"download_list\" WHERE \"work_id\" = @w AND \"status\" = '6'",

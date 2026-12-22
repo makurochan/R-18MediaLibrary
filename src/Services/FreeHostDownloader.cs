@@ -101,9 +101,13 @@ public static class FreeHostDownloader
                 var usable = ProbeDebrid(key);
                 if (usable is null)
                 {
-                    // 连不上：沿用上次结论（没有就当能用，照旧走中转），一分钟后再问
+                    // 连不上：沿用上次结论（没有、或那是旧 Key 的结论，就当能用，照旧走中转），一分钟后再问。
+                    // 结论与 Key 都要记下，否则缓存对不上，每次领任务都会重新去连、一等就是 30 秒
+                    if (_debridUsable is null || key != _checkedKey)
+                        _debridUsable = true;
+                    _checkedKey = key;
                     _checkedAt = DateTime.UtcNow - RecheckEvery + TimeSpan.FromMinutes(1);
-                    return _debridUsable ?? true;
+                    return _debridUsable.Value;
                 }
                 if (usable != _debridUsable)
                     Logger.Info(usable.Value
@@ -165,7 +169,7 @@ public static class FreeHostDownloader
     public static bool Active => AppConfig.FreeHostEnabled && !DebridUsable;
 
     /// <summary>同上，但只看缓存、从不联网：界面每秒刷新时用。</summary>
-    private static bool ActiveCached =>
+    internal static bool ActiveCached =>
         AppConfig.FreeHostEnabled && (AppConfig.DebridApiKey.Length == 0 || _debridUsable == false);
 
     // ---------- 每个网盘的预约位与下载间隔 ----------
@@ -235,7 +239,7 @@ public static class FreeHostDownloader
 
     /// <summary>
     /// 免费模式下这条链接还要等到什么时候（本地时间）；不在免费模式、网盘不支持、或已可下载返回 null。
-    /// 两端下载列表把「等待下载」显示成「免费间隔 HH:mm」，免得人以为卡住了。不联网，可每秒调用。
+    /// 不联网，可每秒调用。两端下载列表经 <see cref="DownloadWait"/> 取用。
     /// </summary>
     public static DateTime? WaitingUntil(string url)
     {
@@ -243,23 +247,6 @@ public static class FreeHostDownloader
             return null;
         lock (HostLock)
             return NextAllowed.TryGetValue(host, out var next) && next > DateTime.UtcNow ? next.ToLocalTime() : null;
-    }
-
-    /// <summary>
-    /// 一批等待中的链接是不是全都在等免费间隔：是则返回最早轮到的时间（本地时间），有任何一条现在就能领、
-    /// 或一条都没有时返回 null。作品行与分区标题行用它把「等待下载」写成「免费间隔 HH:mm」。
-    /// </summary>
-    public static DateTime? WaitingUntilAll(IEnumerable<string> urls)
-    {
-        DateTime? earliest = null;
-        foreach (var url in urls)
-        {
-            if (WaitingUntil(url) is not { } until)
-                return null;
-            if (earliest is null || until < earliest)
-                earliest = until;
-        }
-        return earliest;
     }
 
     // 验证没过等「可以再试」的失败次数（按分卷）：超过就停下标失败，不无限地每 10 分钟开一次浏览器
