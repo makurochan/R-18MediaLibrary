@@ -114,6 +114,9 @@
   .mcard-actions button:hover:not(:disabled) { border-color: var(--accent-dim); }
   .mcard-actions button.primary:not(:disabled) { background: var(--accent-dim); border-color: var(--accent-dim); color: #fff; }
   .mcard-actions button:disabled { opacity: .45; cursor: not-allowed; }
+  /* 多选方框（DLsite 社团/目录网格）：定宽、不参与均分，选中填强调色 */
+  .mcard-actions button.pick { flex: none; width: 30px; padding: 5px 0; font-size: 14px; line-height: 1; }
+  .mcard-actions button.pick.on:not(:disabled) { background: var(--accent-dim); border-color: var(--accent-dim); color: #fff; }
   /* 列宽下限 400：auto-fill 下卡片宽度是按列数跳变的，抬高下限即减少列数、把卡片拉长。
      高度不受影响（分组卡高度由内容与 min-height 决定，不跟宽度联动）。
      下限取 min(400px, 100%)：手机宽度不足 400px 时单列退化为容器宽，不再整列溢出右边缘 */

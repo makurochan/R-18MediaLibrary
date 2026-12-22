@@ -179,6 +179,8 @@ function goBackToMaker() {
   makerReturnId = null;   // 已回到网格：否则切走来源再切回，网格上又会冒出「返回」
   showMakerPane();
   if (makerState) {
+    // 搜索框回到网格本来的查询（社团号 / 列表页链接），而不是刚才点进去的作品号
+    const inp = $('sId'); if (inp) inp.value = makerState.catalogUrl || makerState.id;
     $('count').textContent = makerState.countText || '';
     // 恢复到点击进入作品前的浏览位置（社团网格 DOM 一直保留，仅切换过 display）
     requestAnimationFrame(() => window.scrollTo(0, makerState.scrollY || 0));
@@ -354,6 +356,7 @@ async function combineDownload(id, post, btn) {
       const b = makerState.cards[id];
       b.dataset.dl = '1'; b.textContent = '待下载'; b.style.background = 'rgba(0,0,0,.72)'; b.style.color = '#facc15';
       const mc = b.closest('.card'); if (mc) mc.classList.add('dim');
+      dlLockPick(id);
       startMakerDownPoll();
     }
   } else {
@@ -410,13 +413,22 @@ async function runGridSearch(src) {
   const box = $('makerPane');
   box.innerHTML = '<div class="empty"><span class="spin"></span> 正在获取作品…</div>';
   if (makerState && makerState.io) makerState.io.disconnect();
-  makerState = { id: src.id || src.catalogUrl, catalogUrl: src.catalogUrl || null, page: 0, hasMore: true, loading: false, scanQueue: [], scanning: false, cards: {}, countText: '', autoAll: false, autoLib: '', autoFolder: '', watched: false };
+  makerState = { id: src.id || src.catalogUrl, catalogUrl: src.catalogUrl || null, page: 0, hasMore: true, loading: false, scanQueue: [], scanning: false, cards: {}, countText: '', autoAll: false, autoLib: '', autoFolder: '', watched: false, sel: new Set() };
   syncDlWatchBtn(false);   // 先收起，等首页返回 watched 再按新社团的状态显示
   box.innerHTML = '';
   // 复位并显示工具栏内的"自动下载"总开关（本次网格默认关；开关本体在 renderSearch 的工具栏里）
   const autoAllBtn = $('autoAllBtn');
   if (autoAllBtn) { autoAllBtn.textContent = '自动下载：关'; autoAllBtn.classList.remove('on'); autoAllBtn.style.display = ''; makerState.autoAllBtn = autoAllBtn; }
+  // 多选操作条（同 FANBOX 作家主页）：已选计数 + 全选 / 清空 / 下载选中
+  const selbar = el('div', 'toolbar fb-selbar');
+  const info = el('div', 'fb-selinfo'); info.id = 'dlSelInfo';
+  const all = el('button', 'icon-btn', '全选'); all.onclick = () => dlSelectAll(true);
+  const none = el('button', 'icon-btn', '清空'); none.onclick = () => dlSelectAll(false);
+  const dlSel = el('button', 'icon-btn primary', '下载选中'); dlSel.id = 'dlSelBtn'; dlSel.onclick = dlDownloadSelected;
+  selbar.append(info, all, none, dlSel);
+  box.appendChild(selbar);
   const grid = el('div', 'grid cards'); box.appendChild(grid); makerState.grid = grid;
+  dlUpdateSelInfo();
   const sentinel = el('div'); sentinel.style.height = '1px'; box.appendChild(sentinel);
   const s = makerState;
   await loadMakerPage();
@@ -496,11 +508,15 @@ async function loadMakerPage() {
     foot.appendChild(el('div', 'wt', w.title || w.id));
     const acts = el('div', 'mcard-actions');
     const goList = () => { makerReturnId = s.id; s.scrollY = window.scrollY; $('sId').value = w.id; runWorkSearch(w.id); };
+    // 多选（最左的小方框）：已在库 / 下载中的作品不可选；不用等 AS 扫描——批量下载走的是自动下载，服务端自己搜论坛
+    const pickBtn = el('button', 'pick', '☐'); pickBtn.dataset.role = 'pick'; pickBtn.title = '选择（批量下载）';
+    pickBtn.disabled = inLib || downloading;
+    pickBtn.onclick = (ev) => { ev.stopPropagation(); dlTogglePick(w.id); };
     const listBtn = el('button', null, '结果列表'); listBtn.disabled = true;
     listBtn.onclick = (ev) => { ev.stopPropagation(); goList(); };
     const autoBtn = el('button', 'primary', '自动下载'); autoBtn.disabled = true;
     autoBtn.onclick = (ev) => { ev.stopPropagation(); autoDownload(w.id, s.cards[w.id], autoBtn); };
-    acts.append(listBtn, autoBtn);
+    acts.append(pickBtn, listBtn, autoBtn);
     foot.appendChild(acts);
     c.appendChild(foot);
     // 封面/标题区仍可点击进入帖子列表（按钮已 stopPropagation），保留在库/下载中卡片的查看入口
@@ -539,6 +555,7 @@ async function startMakerDownPoll() {
       b.style.background = 'rgba(0,0,0,.72)';
       b.style.color = g.color;
       const card = b.closest('.card'); if (card) card.classList.add('dim');   // 下载中/等待下载：无需 AS 搜索 → 置灰
+      dlLockPick(id);
     });
     if (!any) break;   // 网格里的作品都不在下载列表里了，停止轮询
     await wait();
@@ -726,9 +743,11 @@ function autoDownloadAll() {
     if (autoBtn && !autoBtn.disabled) autoDownload(id, badge, autoBtn, { lib: s.autoLib, folder: s.autoFolder });
   });
 }
-// preTarget 有值时用预选的媒体库直接入队（全局自动下载用），不再弹出选库框
-async function autoDownload(id, badge, btn, preTarget) {
-  if (btn.disabled) return;
+// preTarget 有值时用预选的媒体库直接入队（全局自动下载 / 下载选中用），不再弹出选库框。
+// force：不看按钮是否可用（下载选中时还没扫出帖子的作品按钮仍是禁用的，照样入队）
+async function autoDownload(id, badge, btn, preTarget, force) {
+  if (btn.disabled && !force) return;
+  const wasDisabled = btn.disabled;
   btn.disabled = true; const orig = btn.textContent;
   let lib = '', folder = '';
   if (preTarget) {
@@ -748,8 +767,76 @@ async function autoDownload(id, badge, btn, preTarget) {
     // 角标即刻转「搜索连接中」，随后由 startMakerDownPoll 按 /api/downloads 聚合状态刷新
     if (badge) { badge.dataset.dl = '1'; badge.textContent = '搜索连接中'; badge.style.background = 'rgba(0,0,0,.72)'; badge.style.color = '#facc15'; }
     const mc = badge && badge.closest('.card'); if (mc) mc.classList.add('dim');   // 已入队、无需 AS 搜索 → 置灰
+    dlLockPick(id);
     startMakerDownPoll();
-  } else { btn.disabled = false; btn.textContent = orig; await uiAlert('自动下载失败：' + (r.error || r.message || '')); }
+    return true;
+  }
+  btn.disabled = wasDisabled; btn.textContent = orig;
+  if (!force) await uiAlert('自动下载失败：' + (r.error || r.message || ''));
+  return false;
+}
+
+// ---------- 社团 / 目录网格的多选下载 ----------
+function dlCardOf(id) { const s = makerState; const b = s && s.cards[id]; return b ? b.closest('.card') : null; }
+// 翻转单张卡片的选中态：整卡描边强调 + 方框 ☐/☑
+function dlTogglePick(id, on) {
+  const s = makerState; if (!s) return;
+  const card = dlCardOf(id); const btn = card && card.querySelector('[data-role="pick"]');
+  if (!btn || btn.disabled) return;
+  if (on === undefined) on = !s.sel.has(id);
+  if (on) s.sel.add(id); else s.sel.delete(id);
+  card.classList.toggle('picked', on);
+  btn.textContent = on ? '☑' : '☐'; btn.classList.toggle('on', on);
+  dlUpdateSelInfo();
+}
+// 全选：只选还能下的（置灰的——不喜欢 / AS·无 / 已在库 / 下载中——跳过，要的话可以手动点）
+function dlSelectAll(on) {
+  const s = makerState; if (!s) return;
+  Object.keys(s.cards).forEach(id => {
+    const card = dlCardOf(id); if (!card) return;
+    if (on && card.classList.contains('dim')) return;   // 手动选上的置灰作品保持原样
+    dlTogglePick(id, on);
+  });
+  dlUpdateSelInfo();
+}
+// 作品进了下载列表：移出选择并锁住方框
+function dlLockPick(id) {
+  const s = makerState; if (!s) return;
+  const card = dlCardOf(id); const btn = card && card.querySelector('[data-role="pick"]');
+  s.sel.delete(id);
+  if (card) card.classList.remove('picked');
+  if (btn) { btn.textContent = '☐'; btn.classList.remove('on'); btn.disabled = true; }
+  dlUpdateSelInfo();
+}
+function dlUpdateSelInfo() {
+  const s = makerState; const n = s ? s.sel.size : 0;
+  const info = $('dlSelInfo'); if (info) info.textContent = `已选 ${n} 个`;
+  const btn = $('dlSelBtn'); if (btn && !btn.dataset.busy) btn.disabled = n === 0;
+}
+// 下载选中：选一次媒体库，逐个走「自动下载」入队（服务端串行搜论坛、挑最优源）
+async function dlDownloadSelected() {
+  const s = makerState; const btn = $('dlSelBtn');
+  if (!s || !btn || btn.disabled || !s.sel.size) return;
+  let target = { lib: '', folder: '' };
+  const t = await api('/api/downtargets');
+  if (t.libs && t.libs.length) {
+    target = await pickTarget(t.libs, `${s.sel.size} 个作品`);
+    if (!target) return;
+  }
+  const ids = [...s.sel];
+  btn.dataset.busy = '1'; btn.disabled = true;
+  let ok = 0, fail = 0;
+  for (const id of ids) {
+    if (makerState !== s) break;
+    btn.textContent = `入队中 ${ok + fail + 1}/${ids.length}`;
+    const card = dlCardOf(id); const autoBtn = card && card.querySelector('.mcard-actions button.primary');
+    let r = false;
+    try { r = autoBtn ? await autoDownload(id, s.cards[id], autoBtn, target, true) : false; } catch (e) { r = false; }
+    if (r) ok++; else fail++;
+  }
+  delete btn.dataset.busy; btn.textContent = '下载选中';
+  dlUpdateSelInfo();
+  if (fail) await uiAlert(`已加入下载 ${ok} 个，失败 ${fail} 个（失败的仍保持选中，可再试一次）`);
 }
 function enqueue(id, urls, card, st) { return once('enqueue:' + id, () => enqueueNow(id, urls, card, st)); }
 async function enqueueNow(id, urls, card, st) {
@@ -769,6 +856,7 @@ async function enqueueNow(id, urls, card, st) {
       const b = makerState.cards[id];
       b.dataset.dl = '1'; b.textContent = '待下载'; b.style.background = 'rgba(0,0,0,.72)'; b.style.color = '#facc15';
       const mc = b.closest('.card'); if (mc) mc.classList.add('dim');   // 已加入下载、无需 AS 搜索 → 置灰
+      dlLockPick(id);
       startMakerDownPoll();
     }
   } else { st.textContent = '加入失败'; st.style.color = '#f87171'; }

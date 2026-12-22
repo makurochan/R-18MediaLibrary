@@ -234,8 +234,30 @@
             </Grid>
 
             <Grid x:Name="MakerPane" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <!-- 多选操作条（Web runGridSearch 的 selbar，同 FANBOX 作家主页）：已选计数 · 全选 · 清空 · 下载选中 -->
+                <Border x:Name="MakerSelBar" Style="{StaticResource ToolbarCard}" Visibility="Collapsed">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="MakerSelInfo" VerticalAlignment="Center"
+                                   Foreground="{StaticResource CaptionBrush}" FontSize="13" Text="已选 0 个" />
+                        <Button Grid.Column="1" Margin="8,0,0,0" Click="MakerSelAll_Click" Content="全选" />
+                        <Button Grid.Column="2" Margin="8,0,0,0" Click="MakerSelNone_Click" Content="清空" />
+                        <Button x:Name="MakerSelDownloadButton" Grid.Column="3" Margin="8,0,0,0"
+                                IsEnabled="False" Style="{StaticResource AccentButton}"
+                                Click="MakerSelDownload_Click" Content="下载选中" />
+                    </Grid>
+                </Border>
                 <!-- 社团作品卡片网格（RG 搜索：点击作品后自动用其 RJ 号搜索 AS）；虚拟化换行网格，百级卡片只渲染视口内 -->
-                <ListBox x:Name="MakerList" Background="Transparent"
+                <ListBox x:Name="MakerList" Grid.Row="1" Background="Transparent"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          ScrollViewer.CanContentScroll="True"
                          VirtualizingPanel.IsVirtualizing="True"
@@ -275,6 +297,10 @@
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding Dimmed}" Value="True">
                                                 <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+                                            </DataTrigger>
+                                            <!-- 选中（Web .card.picked）：整卡强调色描边 -->
+                                            <DataTrigger Binding="{Binding Picked}" Value="True">
+                                                <Setter Property="BorderBrush" Value="{StaticResource AccentLightBrush}" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
@@ -346,13 +372,35 @@
                                                    VerticalAlignment="Top" Margin="10,8,10,0" />
                                         <Grid Grid.Row="1" Margin="8,4,8,8">
                                             <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="30" />
+                                                <ColumnDefinition Width="6" />
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="6" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <Button Content="{Binding ListText}" Style="{StaticResource CardActionButton}"
+                                            <!-- 多选方框（Web .mcard-actions button.pick）：已在库 / 下载中不可选，选中填强调色 -->
+                                            <Button Content="{Binding PickText}" IsEnabled="{Binding PickEnabled}"
+                                                    Padding="0" FontSize="14" ToolTip="选择（批量下载）"
+                                                    Click="MakerCardPick_Click">
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource CardActionButton}">
+                                                        <Style.Triggers>
+                                                            <MultiDataTrigger>
+                                                                <MultiDataTrigger.Conditions>
+                                                                    <Condition Binding="{Binding Picked}" Value="True" />
+                                                                    <Condition Binding="{Binding PickEnabled}" Value="True" />
+                                                                </MultiDataTrigger.Conditions>
+                                                                <Setter Property="Background" Value="{StaticResource AccentBrush}" />
+                                                                <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                                                <Setter Property="Foreground" Value="White" />
+                                                            </MultiDataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Button.Style>
+                                            </Button>
+                                            <Button Grid.Column="2" Content="{Binding ListText}" Style="{StaticResource CardActionButton}"
                                                     IsEnabled="{Binding AsHasPosts}" Click="MakerCardList_Click" />
-                                            <Button Grid.Column="2" Content="{Binding AutoText}" IsEnabled="{Binding AutoEnabled}"
+                                            <Button Grid.Column="4" Content="{Binding AutoText}" IsEnabled="{Binding AutoEnabled}"
                                                     Click="MakerCardAuto_Click">
                                                 <!-- .mcard-actions button.primary：可用时强调色填充 -->
                                                 <Button.Style>
@@ -375,7 +423,7 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
                 <!-- 社团网格的空态 / 加载 / 报错（Web .empty），由 SearchEmpty.Show 填内容 -->
-                <ContentControl x:Name="MakerEmpty" Visibility="Collapsed" />
+                <ContentControl x:Name="MakerEmpty" Grid.Row="1" Visibility="Collapsed" />
             </Grid>
 
             <!-- FANBOX 系来源的结果区（作家卡 / 作家主页作品网格 / 作品详情），与上面的 DLsite 结果互斥显示。

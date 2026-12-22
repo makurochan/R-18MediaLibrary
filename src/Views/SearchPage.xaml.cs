@@ -210,8 +210,28 @@ public class MakerWorkItem : INotifyPropertyChanged
             OnPropertyChanged(nameof(AsBadgeVisibility));
             OnPropertyChanged(nameof(DownBadgeVisibility));
             OnPropertyChanged(nameof(DislikeBtnVisibility));
+            OnPropertyChanged(nameof(PickEnabled));
+            if (value)
+                Picked = false;   // 进了下载列表：移出选择（Web dlLockPick）
         }
     }
+
+    // 多选（Web .mcard-actions button.pick）：已在库 / 下载中不可选；不用等 AS 扫描（批量下载走自动下载，服务端自己搜论坛）
+    private bool _picked;
+    public bool Picked
+    {
+        get => _picked;
+        set
+        {
+            if (_picked == value)
+                return;
+            _picked = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(PickText));
+        }
+    }
+    public bool PickEnabled => !InLib && !DownActive;
+    public string PickText => Picked ? "☑" : "☐";
 
     private string _downText = "";
     public string DownText
@@ -797,6 +817,9 @@ public partial class SearchPage : UserControl
     private void ShowMakerPage()
     {
         _dlsiteLevel = "maker";
+        // 搜索框回到网格本来的查询（社团号 / 列表页链接），而不是刚才点进去的作品号（Web goBackToMaker）
+        if ((_catalogUrl ?? _makerId) is { } query)
+            InputBox.Text = query;
         WorkPane.Visibility = Visibility.Collapsed;
         MakerPane.Visibility = Visibility.Visible;
         BackButton.Visibility = Visibility.Collapsed;
@@ -1239,6 +1262,8 @@ public partial class SearchPage : UserControl
         _makerRetryAfter = default;
         _fromMaker = false;
         SetAutoDownload(false);   // 本次网格默认关
+        MakerSelBar.Visibility = Visibility.Collapsed;   // 首页作品回来才出现
+        UpdateMakerSelInfo();
         SearchEmpty.Show(MakerEmpty, new EmptyState(I18n.Tr("正在获取作品…"), Loading: true));
         ShowMakerPage();
     }
@@ -1289,6 +1314,7 @@ public partial class SearchPage : UserControl
             // 首页回来了：「自动下载」「监控社团」这才出现，已监控以监控表为准（Web 取 /api/maker 的 watched）
             SearchEmpty.Show(MakerEmpty, null);
             _makerReady = true;
+            MakerSelBar.Visibility = Visibility.Visible;
             _makerWatched = _makerId != null && DlsiteWatchService.IsWatched(_makerId);
             if (MakerPane.Visibility == Visibility.Visible)
             {
@@ -1320,6 +1346,11 @@ public partial class SearchPage : UserControl
                 Disliked = isDisliked,
                 AsStatusText = inLib || downloading ? "" : (isDisliked ? I18n.Tr("不喜欢") : I18n.Tr("待扫描")),
                 AsStatusBrush = (Brush)FindResource("CaptionBrush"),
+            };
+            item.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(MakerWorkItem.Picked))
+                    UpdateMakerSelInfo();
             };
             _makerWorks.Add(item);
             added.Add(item);
@@ -1688,10 +1719,11 @@ public partial class SearchPage : UserControl
     /// 挑最优网盘，命中转正常下载、全无则置「无可用下载连接」。卡片角标立即转「搜索连接中」，之后随下载列表同步。
     /// 本地不再做 asmr 检查 / 论坛搜索 / 链接检测。
     /// </summary>
-    private async Task AutoDownloadAsync(MakerWorkItem item, string? lib, string? folder)
+    /// force：不看按钮是否可用（下载选中时还没扫出帖子的作品照样入队，Web autoDownload 的 force）；返回是否入队成功。
+    private async Task<bool> AutoDownloadAsync(MakerWorkItem item, string? lib, string? folder, bool force = false)
     {
-        if (!item.AutoEnabled)
-            return;
+        if (!item.AutoEnabled && !force)
+            return false;
         item.AutoText = I18n.Tr("入队中…");
         try
         {
@@ -1701,14 +1733,93 @@ public partial class SearchPage : UserControl
         {
             Logger.Error(e, $"{item.WorkId} 自动下载入队");
             item.AutoText = "";   // 没能入队：恢复可点
-            InAppDialog.Warn(this, I18n.Tr("自动下载失败：") + e.Message, I18n.Tr("提示"));
-            return;
+            if (!force)
+                InAppDialog.Warn(this, I18n.Tr("自动下载失败：") + e.Message, I18n.Tr("提示"));
+            return false;
         }
         item.AutoText = I18n.Tr("已入队");   // 保持禁用，避免重复入队
         item.DownText = I18n.Tr("搜索连接中");
         item.DownBrush = (Brush)FindResource("YellowBrush");
         item.DownActive = true;   // 已入队、无需 AS 搜索 → 置灰
         StartDownSync();
+        return true;
+    }
+
+    // ---------- 社团 / 目录网格的多选下载（Web dlTogglePick / dlSelectAll / dlDownloadSelected）----------
+
+    private void MakerCardPick_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.DataContext is MakerWorkItem { PickEnabled: true } item)
+            item.Picked = !item.Picked;
+    }
+
+    /// <summary>全选只选还能下的（置灰的——不喜欢 / AS·无 / 已在库 / 下载中——跳过，手动选上的保持原样）。</summary>
+    private void MakerSelAll_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var item in _makerWorks)
+            if (item.PickEnabled && !item.Dimmed)
+                item.Picked = true;
+    }
+
+    private void MakerSelNone_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var item in _makerWorks)
+            item.Picked = false;
+    }
+
+    private bool _makerSelBusy;
+
+    private void UpdateMakerSelInfo()
+    {
+        var n = _makerWorks.Count(m => m.Picked);
+        MakerSelInfo.Text = I18n.Format(I18n.Tr("已选 {count} 个"), ("count", n));
+        if (!_makerSelBusy)
+            MakerSelDownloadButton.IsEnabled = n > 0;
+    }
+
+    /// <summary>下载选中：选一次媒体库，逐个走「自动下载」入队（服务端串行搜论坛、挑最优源）。</summary>
+    private async void MakerSelDownload_Click(object sender, RoutedEventArgs e)
+    {
+        var picked = _makerWorks.Where(m => m.Picked).ToList();
+        if (picked.Count == 0 || _makerSelBusy)
+            return;
+        string? folder = null, lib = null;
+        if (AppConfig.ReadMediaLibs().Count > 0)
+        {
+            var dialog = new DownTargetDialog(label: I18n.Format(I18n.Tr("{count} 个作品"), ("count", picked.Count)));
+            if (!dialog.Show(this))
+                return;
+            folder = dialog.SelectedFolder;
+            lib = dialog.SelectedLib;
+        }
+        var generation = _makerGeneration;
+        _makerSelBusy = true;
+        MakerSelDownloadButton.IsEnabled = false;
+        int ok = 0, fail = 0;
+        try
+        {
+            foreach (var item in picked)
+            {
+                if (generation != _makerGeneration)
+                    break;
+                MakerSelDownloadButton.Content = I18n.Format(I18n.Tr("入队中 {done}/{total}"),
+                    ("done", ok + fail + 1), ("total", picked.Count));
+                if (await AutoDownloadAsync(item, lib, folder, force: true))
+                    ok++;
+                else
+                    fail++;
+            }
+        }
+        finally
+        {
+            _makerSelBusy = false;
+            MakerSelDownloadButton.Content = I18n.Tr("下载选中");
+            UpdateMakerSelInfo();
+        }
+        if (fail > 0)
+            InAppDialog.Warn(this, I18n.Format(I18n.Tr("已加入下载 {ok} 个，失败 {fail} 个（失败的仍保持选中，可再试一次）"),
+                ("ok", ok), ("fail", fail)), I18n.Tr("提示"));
     }
 
     /// <summary>卡内「结果列表」：同点击卡片本体——用该作品号搜索 AS 帖子。按钮自己吞掉点击，不再触发卡片选中。</summary>

@@ -312,6 +312,12 @@ public static class LinkChecker
             // 原本有文件路径，却被甩到首页（空路径）
             if (origPath.Length > 0 && finalPath.Length == 0)
                 return true;
+            // 文件页（/file/…）被转去了别处：rapidgator 对已删除 / 不存在的文件一律 302 到 /article/premium
+            // （会员购买页，标题与正文都没有死链字样），活文件则在自己的 /file/… 页上回 200。
+            // 2026-12-23 实测：RJ247206 那条失效分卷与随手编的文件号都这样跳，近期帖子里的活链接不跳
+            if (origPath.StartsWith("file/", StringComparison.OrdinalIgnoreCase)
+                && !finalPath.StartsWith("file/", StringComparison.OrdinalIgnoreCase))
+                return true;
             var finalLower = finalUri.AbsoluteUri.ToLowerInvariant();
             return finalLower.Contains("/404")
                    || finalLower.Contains("notfound")
