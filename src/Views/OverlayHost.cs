@@ -16,8 +16,11 @@ internal static class OverlayHost
     /// <summary>
     /// 在 owner 所属窗口上模态显示 build 生成的覆盖层，阻塞到内容调用 close(result)。
     /// 返回所选结果；无法定位窗口 AdornerLayer 时返回 null（由调用方决定兜底方式）。
+    /// build 返回的根元素就是遮罩（铺满整窗、要有背景才接得到点击）：直接点在它身上 = close(false)，
+    /// 即「点遮罩 = 取消」（同 Web core.js 的 #modal click）；点在卡片 / 面板上不受影响。
     /// </summary>
-    public static bool? ShowModal(DependencyObject? owner, Func<Action<bool>, FrameworkElement> build)
+    public static bool? ShowModal(DependencyObject? owner, Func<Action<bool>, FrameworkElement> build,
+        bool closeOnBackdrop = true)
     {
         var window = ResolveWindow(owner);
         var root = window?.Content as UIElement;
@@ -40,6 +43,8 @@ internal static class OverlayHost
         }
 
         var content = build(Close);
+        if (closeOnBackdrop)
+            content.MouseLeftButtonDown += (_, e) => { if (e.OriginalSource == content) Close(false); };
         adorner = new OverlayAdorner(root, content);
         layer.Add(adorner);
         content.Loaded += (_, _) => content.Focus();

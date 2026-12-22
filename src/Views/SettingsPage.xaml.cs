@@ -28,9 +28,8 @@ public partial class SettingsPage : UserControl
         HelpSlot.Content = HelpPanel.Button("14");
         RetranslateUi();
         ReadConf();
-        // 媒体库管理内联进设置页（对齐 Web 设置页），构建一次；扫描状态在页面切换间保持
+        // 媒体库管理内联进设置页（对齐 Web 设置页），构建一次；扫描走共用的 MediaLibScanner，状态由区块轮询
         MediaLibHost.Content = _mediaLibSection.BuildSection(this);
-        // FANBOX 作家监控同样内联进设置页（对齐 Web），「打开主页」转交宿主跨分区跳转
         I18n.LanguageChanged += RetranslateUi;
         // 模型依赖下载在后台线程推进度，切回调度线程再动控件
         TranslateDeps.Changed += OnTranslateDepsChanged;
@@ -187,10 +186,10 @@ public partial class SettingsPage : UserControl
         SystemGroup.Header = HelpPanel.Header(I18n.Tr("系统"), "14.1");
         MediaLibGroup.Header = HelpPanel.Header(I18n.Tr("媒体库"), "3");
         PathLabel.Text = I18n.Tr("缓存路径");
-        PathChooseButton.Content = I18n.Tr("保存");
+        PathChooseButton.Content = I18n.Tr("浏览");
         AutoDownloadLabel.Text = I18n.Tr("自动下载");
         AutoUnzipLabel.Text = I18n.Tr("自动解压");
-        ProxyStatusLabel.Text = I18n.Tr("代理");
+        ProxyStatusLabel.Text = I18n.Tr("开启");
         DebridTestButton.Content = I18n.Tr("测试");
         FreeHostLabel.Text = I18n.Tr("网盘免费下载");
         FreeHostCombo.ToolTip = I18n.Tr("debrid-link 没配置、Key 失效或会员到期时，rapidgator / katfile 链接改用网盘自己的免费下载（每个网盘按间隔一个一个下）");
@@ -217,7 +216,7 @@ public partial class SettingsPage : UserControl
         ImageHostTestButton.Content = I18n.Tr("测试连接");
         ImageHostMigrateButton.Content = I18n.Tr("迁移封面");
         TranslateGroup.Header = HelpPanel.Header(I18n.Tr("图片翻译"), "17");
-        ComfyGroup.Header = I18n.Tr("AI 生成视频");
+        ComfyGroup.Header = HelpPanel.Header(I18n.Tr("AI 生成视频"), "14");   // 手册没有单独一节，挂系统设置章
         ComfyUrlLabel.Text = I18n.Tr("ComfyUI 地址");
         ComfyTestButton.Content = I18n.Tr("测试连接");
         ComfyStatusLabel.Text = I18n.Tr("作品文件页「🎞 AI 生成视频」把相邻两张图交给 ComfyUI 上的 Wan2.2 I2V-A14B 生成过渡动作。需要先启动 ComfyUI，并装好模型（点测试连接可检查）。");
@@ -471,8 +470,29 @@ public partial class SettingsPage : UserControl
         FreeHostIntervalBox.Text = AppConfig.FreeHostInterval.ToString();   // 回显实际生效值（越界已夹紧）
     }
 
+    /// <summary>
+    /// 「测试」类按钮的结果写在按钮右侧（同 Web settings.js 的 .tres）：ok=null 为「测试中…」（默认色），
+    /// true 前缀 ✓ 绿色、false 前缀 ✗ 红色。不弹窗。
+    /// </summary>
+    private void ShowTestResult(TextBlock target, bool? ok, string text, string? tip = null)
+    {
+        target.Text = ok switch
+        {
+            null => text,
+            true => "✓ " + text,
+            false => "✗ " + text,
+        };
+        if (ok == null)
+            target.ClearValue(TextBlock.ForegroundProperty);
+        else
+            target.Foreground = (Brush)FindResource(ok == true ? "GreenBrush" : "RedBrush");
+        target.ToolTip = tip ?? (ok == null ? null : target.Text);
+    }
+
     private async void DebridTestButton_Click(object sender, RoutedEventArgs e)
     {
+        DebridTestButton.IsEnabled = false;
+        ShowTestResult(DebridTestResult, null, I18n.Tr("测试中…"));
         string? account = null;
         try
         {
@@ -489,12 +509,15 @@ public partial class SettingsPage : UserControl
         {
             account = null;
         }
+        finally
+        {
+            DebridTestButton.IsEnabled = true;
+        }
         if (account != null)
-            InAppDialog.Info(this,
-                I18n.Format(I18n.Tr("已连接 debrid-link\n账户: {account}"), ("account", account)),
-                I18n.Tr("测试成功"));
+            ShowTestResult(DebridTestResult, true, I18n.Tr("有效"),
+                I18n.Format(I18n.Tr("已连接 debrid-link\n账户: {account}"), ("account", account)));
         else
-            InAppDialog.Warn(this, I18n.Tr("API Key 无效或网络不可用"), I18n.Tr("测试失败"));
+            ShowTestResult(DebridTestResult, false, I18n.Tr("无效"), I18n.Tr("API Key 无效或网络不可用"));
     }
 
     // ---------- 作品类型优先搜索 ----------
@@ -540,12 +563,21 @@ public partial class SettingsPage : UserControl
         AppConfig.Write("asmr", "username", AsmrUserBox.Text.Trim());
         AppConfig.Write("asmr", "password", AsmrPassBox.Text.Trim());
         AppConfig.Write("asmr", "token", "");
-        var (ok, error) = await AsmrApi.LoginAsync();
-        if (ok)
-            InAppDialog.Info(this, I18n.Tr("登录成功，token 已保存"), I18n.Tr("测试成功"));
-        else
-            InAppDialog.Warn(this,
-                I18n.Format(I18n.Tr("登录失败：{err}"), ("err", error ?? "")), I18n.Tr("测试失败"));
+        AsmrTestButton.IsEnabled = false;
+        ShowTestResult(AsmrTestResult, null, I18n.Tr("测试中…"));
+        try
+        {
+            var (ok, error) = await AsmrApi.LoginAsync();
+            if (ok)
+                ShowTestResult(AsmrTestResult, true, I18n.Tr("登录成功，token 已保存"));
+            else
+                ShowTestResult(AsmrTestResult, false,
+                    I18n.Format(I18n.Tr("登录失败：{err}"), ("err", error ?? "")));
+        }
+        finally
+        {
+            AsmrTestButton.IsEnabled = true;
+        }
     }
 
     // ---------- E-Hentai ----------
@@ -585,13 +617,11 @@ public partial class SettingsPage : UserControl
     {
         // 登录 cookie 在「账号访问」页填写，这里只测当前配置能不能连上
         EhTestButton.IsEnabled = false;
+        ShowTestResult(EhTestResult, null, I18n.Tr("测试中…"));
         try
         {
             var (ok, message) = await EhentaiApi.TestAsync();
-            if (ok)
-                InAppDialog.Info(this, message, I18n.Tr("测试成功"));
-            else
-                InAppDialog.Warn(this, message, I18n.Tr("测试失败"));
+            ShowTestResult(EhTestResult, ok, message);
         }
         finally
         {
@@ -662,13 +692,11 @@ public partial class SettingsPage : UserControl
     {
         // 登录 cookie 在「账号访问」页填写，这里只测当前配置能不能连上
         PxTestButton.IsEnabled = false;
+        ShowTestResult(PxTestResult, null, I18n.Tr("测试中…"));
         try
         {
             var (ok, message) = await PixivApi.TestAsync();
-            if (ok)
-                InAppDialog.Info(this, message, I18n.Tr("测试成功"));
-            else
-                InAppDialog.Warn(this, message, I18n.Tr("测试失败"));
+            ShowTestResult(PxTestResult, ok, message);
         }
         finally
         {
@@ -714,12 +742,9 @@ public partial class SettingsPage : UserControl
     }
 
     /// <summary>
-    /// 解压密码库：一个输入框一个密码，末尾「＋」新增一条、每行「✕」删除（对齐 Web 设置页）。
-    /// 库里仍存老格式（一行一个），故 AppConfig.UnzipPasswords 那边不用改。
-    /// </summary>
-    /// <summary>
     /// 解压密码库（对齐 Web settings.js 的 .pwlist）：一个密码一张小卡片，宽度随内容、排满换行；
     /// 悬停卡片时右上角出红色 ✕，删除要二次确认；末尾圆形虚线「＋」弹框新增一条。
+    /// 库里仍存老格式（一行一个），故 AppConfig.UnzipPasswords 那边不用改。
     /// </summary>
     private void RebuildUnzipPwdRows()
     {
@@ -751,7 +776,8 @@ public partial class SettingsPage : UserControl
             del.Click += (_, _) =>
             {
                 if (!InAppDialog.Confirm(this,
-                        I18n.Format(I18n.Tr("删除密码「{pwd}」？"), ("pwd", value)), I18n.Tr("删除"), danger: true))
+                        I18n.Format(I18n.Tr("删除密码「{pwd}」？"), ("pwd", value)), I18n.Tr("确认"),
+                        danger: true, okText: I18n.Tr("删除")))
                     return;
                 _unzipPwds.RemoveAt(index);
                 SaveUnzipPwds();
@@ -912,10 +938,20 @@ public partial class SettingsPage : UserControl
         UpdateWebStatus();
     }
 
-    /// <summary>四个文本框共用：Tag 即 sso 段的键名。失焦即存（同其它分区，无保存按钮）。</summary>
+    /// <summary>
+    /// 四个文本框共用：按控件定 sso 段的键名，失焦即存（同其它分区，无保存按钮）。
+    /// 键名不放 Tag——主题里 TextBox 的 Tag 是水印（placeholder）文字。
+    /// </summary>
     private void SsoBox_LostFocus(object sender, RoutedEventArgs e)
     {
-        if (_loading || sender is not TextBox box || box.Tag is not string key)
+        if (_loading || sender is not TextBox box)
+            return;
+        string? key = box == SsoClientIdBox ? "client_id"
+            : box == SsoPortalUrlBox ? "portal_url"
+            : box == SsoInternalUrlBox ? "internal_url"
+            : box == SsoSecretBox ? "client_secret"
+            : null;
+        if (key == null)
             return;
         AppConfig.Write("sso", key, box.Text.Trim());
         UpdateSsoStatus();
@@ -958,11 +994,19 @@ public partial class SettingsPage : UserControl
         foreach (var u in users)
         {
             var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
-            var del = new Button { Content = I18n.Tr("删除"), Margin = new Thickness(8, 0, 0, 0) };
+            var del = new Button
+            {
+                Content = I18n.Tr("删除"), Margin = new Thickness(8, 0, 0, 0),
+                Style = (Style)FindResource("MiniDangerButton"), VerticalAlignment = VerticalAlignment.Center,
+            };
             var id = u.Id;
             var name = u.Username;
             del.Click += (_, _) =>
             {
+                if (!InAppDialog.Confirm(this,
+                        I18n.Format(I18n.Tr("删除用户「{name}」？\n其登录会话立即失效，下次从门户登录时会重新创建。"), ("name", name)),
+                        I18n.Tr("确认"), danger: true, okText: I18n.Tr("删除")))
+                    return;
                 PortalSso.DeleteUser(id);
                 Logger.Info($"门户单点登录：已删除本地用户 {name}");
                 RefreshSsoUsers();
@@ -1041,13 +1085,24 @@ public partial class SettingsPage : UserControl
 
     private async void ImageHostTestButton_Click(object sender, RoutedEventArgs e)
     {
-        ImageHostStatusLabel.Text = I18n.Tr("测试中…");
-        // 用输入框里的现值：失焦即存，但点按钮那一下的值可能还没写进库
-        var (ok, info, error) = await ImageHostClient.PingAsync(
-            ImageHostUrlBox.Text.Trim(), ImageHostProjectBox.Text.Trim(), ImageHostTokenBox.Text.Trim());
-        ImageHostStatusLabel.Text = ok
-            ? I18n.Format(I18n.Tr("✓ 已连接（图床现有 {count} 张）"), ("count", (info?.ImageCount ?? 0).ToString()))
-            : $"✗ {error}";
+        // 结果写在按钮旁（同 Web），下方状态行留给迁移进度
+        ImageHostTestButton.IsEnabled = false;
+        ShowTestResult(ImageHostTestResult, null, I18n.Tr("测试中…"));
+        try
+        {
+            // 用输入框里的现值：失焦即存，但点按钮那一下的值可能还没写进库
+            var (ok, info, error) = await ImageHostClient.PingAsync(
+                ImageHostUrlBox.Text.Trim(), ImageHostProjectBox.Text.Trim(), ImageHostTokenBox.Text.Trim());
+            if (ok)
+                ShowTestResult(ImageHostTestResult, true,
+                    I18n.Format(I18n.Tr("已连接（图床现有 {count} 张）"), ("count", (info?.ImageCount ?? 0).ToString())));
+            else
+                ShowTestResult(ImageHostTestResult, false, string.IsNullOrEmpty(error) ? I18n.Tr("连接失败") : error);
+        }
+        finally
+        {
+            ImageHostTestButton.IsEnabled = true;
+        }
     }
 
     private void ImageHostMigrateButton_Click(object sender, RoutedEventArgs e)
@@ -1213,7 +1268,7 @@ public partial class SettingsPage : UserControl
         var message = I18n.Format(
             I18n.Tr("将下载「{tier}」的模型依赖，约 {size}，存放在：\n{path}\n\n下载可随时取消并支持断点续传。是否继续？"),
             ("tier", tier.Name), ("size", TranslateModels.FormatSize(need)), ("path", TranslateModels.Root));
-        if (!InAppDialog.Confirm(this, message, I18n.Tr("下载依赖")))
+        if (!InAppDialog.Confirm(this, message, I18n.Tr("确认"), okText: I18n.Tr("下载")))
             return;
 
         UpdateTranslateStatus();
@@ -1240,7 +1295,7 @@ public partial class SettingsPage : UserControl
         var message = I18n.Format(
             I18n.Tr("将删除「{tier}」的模型文件，释放约 {size}。图片翻译会随之停用。是否继续？"),
             ("tier", tier.Name), ("size", TranslateModels.FormatSize(status.HaveBytes)));
-        if (!InAppDialog.Confirm(this, message, I18n.Tr("删除依赖"), danger: true))
+        if (!InAppDialog.Confirm(this, message, I18n.Tr("确认"), danger: true, okText: I18n.Tr("删除")))
             return;
 
         var freed = TranslateModels.Remove(tier.Id);

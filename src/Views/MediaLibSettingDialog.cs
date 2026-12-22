@@ -2,11 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using R18MediaLibrary.Core;
 using R18MediaLibrary.Services;
 using Microsoft.Win32;
@@ -15,21 +15,21 @@ namespace R18MediaLibrary.Views;
 
 /// <summary>
 /// 媒体库管理（内联到系统设置页的「媒体库」分区，对齐 Web 设置页 renderMediaLibSection）：
-/// 新建/删除媒体库、管理文件夹、触发扫描。扫描状态驻留在实例中，页面切换之间保持，后台扫描随实例存活。
-/// （旧版为程序内覆盖层弹窗，现改为设置页内联区块。）
+/// 新建/删除媒体库、管理文件夹、触发扫描。
+/// 扫描一律走共用的 <see cref="MediaLibScanner"/>（与 ⚙ 单库设置 LibSettingsDialog、Web /api/lib/scan 同一实现、
+/// 同一队列与状态），这里只每 1.5 秒轮询一次状态显示（「⏳ / ✓」前缀，同 Web pollScan）。
 /// </summary>
 public class MediaLibSettingDialog
 {
     /// <summary>媒体库增删 / 文件夹增删。</summary>
     public event Action? LibsChanged;
 
-    /// <summary>一次扫描结束（作品数据有更新）。</summary>
+    /// <summary>一次扫描结束（作品数据有更新；轮询看到扫描由进行中转为结束时触发）。</summary>
     public event Action? ScanDone;
 
     private List<MediaLib> _libs;
-    private readonly List<(string Lib, bool Force)> _pending = [];  // 扫描队列
-    private bool _scanning;
-    private string _statusText = "";
+    private readonly DispatcherTimer _scanTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
+    private bool _wasScanning;
 
     // 内联区块的实时 UI 引用（区块随设置页存活；扫描跨线程时切回 UI 线程更新）
     private TextBlock? _statusBlock;
@@ -39,6 +39,7 @@ public class MediaLibSettingDialog
     public MediaLibSettingDialog()
     {
         _libs = AppConfig.ReadMediaLibs();
+        _scanTimer.Tick += (_, _) => PollScan();
     }
 
     /// <summary>构建可内联到设置页的媒体库管理区块（工具栏 + 扫描状态 + 媒体库卡片 + 说明，对齐 Web）。</summary>
@@ -62,12 +63,11 @@ public class MediaLibSettingDialog
         // 扫描状态（无扫描时隐藏）
         _statusBlock = new TextBlock
         {
-            Text = _statusText,
             Margin = new Thickness(0, 8, 0, 0),
             FontSize = 12.5,
             Foreground = Res("CaptionBrush", Brushes.Gray),
             TextWrapping = TextWrapping.Wrap,
-            Visibility = string.IsNullOrEmpty(_statusText) ? Visibility.Collapsed : Visibility.Visible,
+            Visibility = Visibility.Collapsed,
         };
         panel.Children.Add(_statusBlock);
 
@@ -76,14 +76,16 @@ public class MediaLibSettingDialog
         panel.Children.Add(_cardsPanel);
 
         RebuildCards();
+        PollScan();   // 可能有扫描正在进行（Web 端 / ⚙ 弹窗触发的）
         return panel;
     }
 
-    /// <summary>设置页每次显示时刷新媒体库列表（拾取外部改动）。</summary>
+    /// <summary>设置页每次显示时刷新媒体库列表（拾取外部改动）与扫描状态。</summary>
     public void RefreshLibs()
     {
         _libs = AppConfig.ReadMediaLibs();
         RebuildCards();
+        PollScan();
     }
 
     private void SaveLibs()
@@ -154,7 +156,14 @@ public class MediaLibSettingDialog
         scanButton.Click += (_, _) => ScanLib(lib.Name, force: false);
         headerActions.Children.Add(scanButton);
         var rescanButton = new Button { Content = I18n.Tr("重新扫描元数据"), Margin = new Thickness(8, 0, 0, 0), Style = (Style)Application.Current.Resources["MiniButton"] };
-        rescanButton.Click += (_, _) => ScanLib(lib.Name, force: true);
+        rescanButton.Click += (_, _) =>
+        {
+            // 同 Web libCard：强制重扫较慢，先二次确认
+            if (InAppDialog.Confirm(_owner,
+                    I18n.Format(I18n.Tr("重新扫描\"{name}\"会强制重新抓取全部元数据，较慢。继续？"), ("name", lib.Name)),
+                    I18n.Tr("确认")))
+                ScanLib(lib.Name, force: true);
+        };
         headerActions.Children.Add(rescanButton);
         var deleteButton = new Button { Content = I18n.Tr("删除"), Margin = new Thickness(8, 0, 0, 0), Style = (Style)Application.Current.Resources["MiniDangerButton"] };
         deleteButton.Click += (_, _) => DeleteLib(lib.Name);
@@ -264,9 +273,9 @@ public class MediaLibSettingDialog
         if (lib == null || !lib.Folders.Contains(folder))
             return;
         if (!InAppDialog.Confirm(_owner,
-                I18n.Format(I18n.Tr("从媒体库移除文件夹？\n{folder}\n\n只是不再把它算进这个媒体库，盘上的文件不会删除。"),
-                    ("folder", folder)),
-                I18n.Tr("移除"), danger: true))
+                I18n.Format(I18n.Tr("从媒体库「{name}」移除文件夹？\n{folder}\n\n只是不再把它算进这个媒体库，盘上的文件不会删除。"),
+                    ("name", libName), ("folder", folder)),
+                I18n.Tr("确认"), danger: true, okText: I18n.Tr("移除")))
             return;
         lib.Folders.Remove(folder);
         SaveLibs();
@@ -280,130 +289,43 @@ public class MediaLibSettingDialog
         if (!InAppDialog.Confirm(_owner,
                 I18n.Format(I18n.Tr("确定删除媒体库\"{name}\"吗？\n不会删除本地文件，已导入的作品记录保留。"),
                     ("name", libName)),
-                I18n.Tr("删除媒体库"), danger: true))
+                I18n.Tr("确认"), danger: true))
             return;
         _libs.Remove(lib);
-        _pending.RemoveAll(p => p.Lib == libName);
         SaveLibs();
         Db.Execute("UPDATE \"works\" SET \"library\" = NULL WHERE \"library\" = @l", ("@l", libName));
     }
 
-    /// <summary>对所有媒体库依次触发数据源扫描。</summary>
+    /// <summary>对所有媒体库依次触发数据源扫描（同 Web /api/lib/scanall）。</summary>
     private void ScanAll()
     {
-        foreach (var lib in _libs)
-            if (lib.Folders.Count > 0)
-                ScanLib(lib.Name, force: false);
+        MediaLibScanner.ScanAll();
+        PollScan();
     }
 
-    /// <summary>扫描媒体库下的全部文件夹；force 为 True 时强制重新获取全部元数据。</summary>
+    /// <summary>扫描媒体库下的全部文件夹；force 为 True 时强制重新获取全部元数据。正在扫描时由扫描器排队。</summary>
     private void ScanLib(string libName, bool force)
     {
-        var lib = FindLib(libName);
-        if (lib == null || lib.Folders.Count == 0)
-            return;
-        if (_scanning)
-        {
-            if (!_pending.Contains((libName, force)))
-                _pending.Add((libName, force));
-        }
-        else
-        {
-            _ = RunScanAsync(libName, force);
-        }
+        MediaLibScanner.Scan(libName, force);
+        PollScan();
     }
 
-    /// <summary>后台扫描媒体库：导入 RJ 号、剔除已缺失作品，再调用 DL API + 作品页补全（文件夹列表在启动时快照）。</summary>
-    private async Task RunScanAsync(string libName, bool force)
+    /// <summary>刷新扫描状态行（同 Web pollScan：进行中「⏳」、结束「✓」），进行中每 1.5 秒再看一次，结束即停。</summary>
+    private void PollScan()
     {
-        var lib = FindLib(libName);
-        if (lib == null || lib.Folders.Count == 0)
+        var (scanning, status) = MediaLibScanner.State();
+        if (_statusBlock != null)
         {
-            DequeueNext();
-            return;
+            _statusBlock.Text = status.Length == 0 ? "" : (scanning ? "⏳ " : "✓ ") + status;
+            _statusBlock.Visibility = status.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
-        _scanning = true;
-        SetStatus(I18n.Format(I18n.Tr("正在扫描媒体库\"{name}\"…"), ("name", libName)));
-        var folders = lib.Folders.ToList();
-        try
-        {
-            var (added, total, removed) = await Task.Run(() =>
-            {
-                int addedSum = 0, totalSum = 0;
-                foreach (var folder in folders)
-                {
-                    var (a, t) = MediaLibraryService.ImportMediaLib(folder, libName);
-                    addedSum += a;
-                    totalSum += t;
-                }
-                // 导入后剔除磁盘上已缺失的作品（同步删除 works / work_genres 记录）
-                var pruned = MediaLibraryService.PruneMissingWorks(libName, folders);
-                return (addedSum, totalSum, pruned.Count);
-            });
-            SetStatus(I18n.Format(I18n.Tr("已导入 {total} 个作品（新增 {added}，剔除 {removed}），正在从 DL API 补全数据…"),
-                ("total", total), ("added", added), ("removed", removed)));
-
-            var (filled, _, _) = await MediaLibraryService.BackfillWorksFromApiAsync(
-                delaySeconds: 0.5,
-                progress: (i, totalCount, _, _) =>
-                {
-                    if (i % 10 == 0 || i == totalCount)
-                        SetStatus(I18n.Format(I18n.Tr("DL API 数据补全中… {i}/{total}"),
-                            ("i", i), ("total", totalCount)));
-                },
-                library: libName, force: force);
-
-            SetStatus(I18n.Tr("正在抓取 DLsite 作品页元数据与图片…"));
-            var (pageFilled, pageMissed, _) = await MediaLibraryService.BackfillWorkPagesAsync(
-                delaySeconds: 1.0,
-                progress: (i, totalCount, rj, _) =>
-                    SetStatus(I18n.Format(I18n.Tr("作品页抓取中… {i}/{total}（{rj}）"),
-                        ("i", i), ("total", totalCount), ("rj", rj))),
-                library: libName, force: force);
-
-            SetStatus(I18n.Format(
-                I18n.Tr("扫描完成：导入 {total} 个，剔除 {removed} 个，API 补全 {filled} 个，作品页补全 {page_filled} 个（失败 {page_missed}）"),
-                ("total", total), ("removed", removed), ("filled", filled),
-                ("page_filled", pageFilled), ("page_missed", pageMissed)));
-        }
-        catch (Exception e)
-        {
-            Logger.Error(e, "媒体库扫描");
-            SetStatus(e.Message);
-        }
-        finally
-        {
-            _scanning = false;
+        if (_wasScanning && !scanning)
             ScanDone?.Invoke();
-            DequeueNext();
-        }
-    }
-
-    private void DequeueNext()
-    {
-        if (_pending.Count == 0)
-            return;
-        var (lib, force) = _pending[0];
-        _pending.RemoveAt(0);
-        _ = RunScanAsync(lib, force);
-    }
-
-    /// <summary>更新状态：始终记入字符串，区块存在时同步更新实时文本并显示（跨线程时切回 UI 线程）。</summary>
-    private void SetStatus(string text)
-    {
-        _statusText = text;
-        void Apply()
-        {
-            if (_statusBlock == null)
-                return;
-            _statusBlock.Text = text;
-            _statusBlock.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
-        }
-        var dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher != null && !dispatcher.CheckAccess())
-            dispatcher.Invoke(Apply);
+        _wasScanning = scanning;
+        if (scanning)
+            _scanTimer.Start();
         else
-            Apply();
+            _scanTimer.Stop();
     }
 
     private static Brush Res(string key, Brush fallback) =>
@@ -434,18 +356,21 @@ public class InputDialog : Window
             HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, 14, 0, 0),
         };
-        var ok = new Button { Content = "OK", MinWidth = 80, IsDefault = true };
+        // 同 Web .modal-btns：取消在左、确定在右
+        var cancel = new Button { Content = I18n.Tr("取消"), MinWidth = 80, IsCancel = true };
+        var ok = new Button
+        {
+            Content = I18n.Tr("确定"), MinWidth = 80, Margin = new Thickness(8, 0, 0, 0), IsDefault = true,
+        };
+        if (Application.Current?.TryFindResource("AccentButton") is Style accent)
+            ok.Style = accent;
         ok.Click += (_, _) =>
         {
             Value = input.Text;
             DialogResult = true;
         };
-        var cancel = new Button
-        {
-            Content = I18n.Tr("取消"), MinWidth = 80, Margin = new Thickness(8, 0, 0, 0), IsCancel = true,
-        };
-        buttons.Children.Add(ok);
         buttons.Children.Add(cancel);
+        buttons.Children.Add(ok);
         panel.Children.Add(buttons);
         Content = panel;
         Loaded += (_, _) => input.Focus();

@@ -10,8 +10,8 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 搜索栏：来源下拉在最前，之后是输入框/查询与各来源专属按钮（对齐 Web 端 renderSearchArea 的工具栏）。
-             整条包进 ToolbarCard：与 Web 的 .toolbar 一样是一张常驻页顶的悬浮卡片 -->
+        <!-- 搜索栏（对齐 Web 端 renderSearchArea 的工具栏）：返回 · 来源下拉 · 输入框 · 查询 · 各来源专属按钮 · ?。
+             整条包进 ToolbarCard：与 Web 的 .toolbar 一样是铺满整行、只有下边框的平铺横条，常驻页顶 -->
         <Border Grid.Row="0" Style="{StaticResource ToolbarCard}">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -24,14 +24,14 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <!-- 返回按钮一律放在工具栏最左（对齐 Web search.js）：各来源的返回互斥显示，同一时刻至多一颗 -->
+                <!-- 返回按钮一律放在工具栏最左、文案一律「返回」（对齐 Web search.js）：各来源的返回互斥显示，同一时刻至多一颗 -->
                 <StackPanel Orientation="Horizontal">
                     <Button x:Name="BackButton" Margin="0,0,8,0" Visibility="Collapsed"
-                            Click="BackButton_Click" Content="← 返回结果" />
+                            Click="BackButton_Click" Content="返回" />
                     <Button x:Name="FanboxBackButton" Margin="0,0,8,0"
                             Visibility="Collapsed" Click="FanboxBack_Click" Content="返回" />
                     <Button x:Name="EhentaiBackButton" Margin="0,0,8,0"
-                            Visibility="Collapsed" Click="EhentaiBack_Click" Content="返回搜索结果" />
+                            Visibility="Collapsed" Click="EhentaiBack_Click" Content="返回" />
                     <Button x:Name="PixivBackButton" Margin="0,0,8,0"
                             Visibility="Collapsed" Click="PixivBack_Click" Content="返回" />
                 </StackPanel>
@@ -40,7 +40,8 @@
                 <TextBox x:Name="InputBox" Grid.Column="2" FontSize="14" KeyDown="InputBox_KeyDown" />
                 <Button x:Name="SearchButton" Grid.Column="3" Margin="8,0,0,0"
                         Style="{StaticResource AccentButton}" Click="SearchButton_Click" Content="查询" />
-                <!-- 社团作品网格专属：自动下载开关 + 社团监控（目录列表不是社团，只显示前者） -->
+                <!-- 社团作品网格专属：自动下载开关 + 社团监控（目录列表不是社团，只显示前者）。
+                     首页作品取到后才出现，首页失败 / 无作品时收起（Web runGridSearch / loadMakerPage） -->
                 <StackPanel Grid.Column="4" Orientation="Horizontal">
                     <Button x:Name="AutoDownloadButton" Margin="8,0,0,0"
                             Visibility="Collapsed" Click="AutoDownloadToggle_Click" Content="自动下载：关" />
@@ -71,8 +72,8 @@
             </Grid>
         </Border>
 
-        <!-- 结果计数/提示（FANBOX 来源用；DLsite 来源的计数在各自结果里） -->
-        <!-- Web .count：muted 13px，margin 4 2 12 -->
+        <!-- 计数行（Web .count：muted 13px，margin 4 2 12）：只放计数（「N 个作品」「已加载 N 本画廊」…），
+             空态 / 报错 / 加载画在结果区（SearchEmpty），空时整行收起 -->
         <TextBlock x:Name="CountText" Grid.Row="1" Foreground="{StaticResource CaptionBrush}" FontSize="13"
                    Margin="2,4,2,12" Visibility="Collapsed" TextTrimming="CharacterEllipsis" />
 
@@ -98,261 +99,286 @@
             </Grid>
         </Border>
 
-        <!-- 结果列表 / 社团卡片 两页切换 -->
+        <!-- 结果列表 / 社团卡片 两页切换（Web #workPane / #makerPane：各自保留内容，返回即原样恢复） -->
         <Grid Grid.Row="3">
-            <!-- 搜索结果列表（每个帖子内联展示抓取到的网盘卡片与自动检测状态） -->
-            <!-- 帖子卡片（Web .post）：卡与卡间距 10，卡内 12；ListBox 自身不画底色与选中态 -->
-            <ListBox x:Name="ResultList" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                     VirtualizingPanel.ScrollUnit="Pixel" Background="Transparent"
-                     SelectionChanged="ResultList_SelectionChanged">
-                <ListBox.ItemContainerStyle>
-                    <Style TargetType="ListBoxItem">
-                        <Setter Property="Margin" Value="0,0,0,10" />
-                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate TargetType="ListBoxItem">
-                                    <ContentPresenter />
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
-                </ListBox.ItemContainerStyle>
-                <ListBox.ItemTemplate>
-                    <DataTemplate>
-                        <Border Style="{StaticResource Card}" Padding="12">
-                            <StackPanel>
-                                <!-- .phead：120×90 缩略图（cover 裁切、圆角 6）· 标题/副标题/摘要 · 状态 · 组合下载，间距 12 -->
-                                <Grid Cursor="Hand">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="132" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <Border Width="120" Height="90" CornerRadius="6" VerticalAlignment="Top"
-                                            HorizontalAlignment="Left" Background="#15151A">
-                                        <Border CornerRadius="6">
+            <Grid x:Name="WorkPane">
+                <!-- 搜索结果列表（每个帖子内联展示抓取到的网盘卡片与自动检测状态） -->
+                <!-- 帖子卡片（Web .post）：卡与卡间距 10，卡内 12；ListBox 自身不画底色与选中态 -->
+                <ListBox x:Name="ResultList" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         VirtualizingPanel.ScrollUnit="Pixel" Background="Transparent"
+                         SelectionChanged="ResultList_SelectionChanged">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Margin" Value="0,0,0,10" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <ContentPresenter />
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Border Style="{StaticResource Card}" Padding="12">
+                                <StackPanel>
+                                    <!-- .phead：120×90 缩略图（cover 裁切、圆角 6）· 标题/副标题/摘要 · 状态 · 组合下载，间距 12 -->
+                                    <Grid Cursor="Hand">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="132" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Width="120" Height="90" CornerRadius="6" VerticalAlignment="Top"
+                                                HorizontalAlignment="Left" Background="#15151A">
+                                            <Border CornerRadius="6">
+                                                <Border.Background>
+                                                    <ImageBrush ImageSource="{Binding Thumb}" Stretch="UniformToFill" />
+                                                </Border.Background>
+                                            </Border>
+                                        </Border>
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"
+                                                       Margin="0,0,0,4" />
+                                            <TextBlock Text="{Binding Minor}" Foreground="{StaticResource CaptionBrush}"
+                                                       FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,6" />
+                                            <!-- .rs：最多 4 行 -->
+                                            <TextBlock Text="{Binding Snippet}" Foreground="{StaticResource CaptionBrush}"
+                                                       FontSize="12.5" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                                       LineHeight="18" LineStackingStrategy="BlockLineHeight" MaxHeight="72" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="2" Text="{Binding ScanText}" Foreground="{Binding ScanBrush}"
+                                                   FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Top"
+                                                   Margin="12,0,0,0" />
+                                        <!-- 手动组合下载：优先 rapidgator，失效分卷用其它网盘同名分卷补齐（对齐 Web 端 combineDownload 的 .combine-btn） -->
+                                        <Button Grid.Column="3" Content="组合下载" FontSize="12.5" Padding="10,5"
+                                                Margin="12,0,0,0" VerticalAlignment="Top"
+                                                ToolTip="优先 rapidgator，失效分卷用其它网盘同名分卷补齐后下载"
+                                                Click="CombineDownload_Click" />
+                                    </Grid>
+                                    <!-- 内联网盘卡片（Web .rhosts .host）：抓取到的下载链接 + 自动检测；全部有效时整卡可点下载 -->
+                                    <ItemsControl ItemsSource="{Binding Hosts}" Visibility="{Binding HostsVisibility}"
+                                                  Margin="0,8,0,0">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{StaticResource ButtonBrush}" CornerRadius="10"
+                                                        BorderThickness="1" Padding="14" Margin="0,6,0,0"
+                                                        MouseLeftButtonUp="HostCard_MouseUp">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+                                                            <Style.Triggers>
+                                                                <MultiDataTrigger>
+                                                                    <MultiDataTrigger.Conditions>
+                                                                        <Condition Binding="{Binding CanDownload}" Value="True" />
+                                                                        <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+                                                                    </MultiDataTrigger.Conditions>
+                                                                    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                                                </MultiDataTrigger>
+                                                                <DataTrigger Binding="{Binding CanDownload}" Value="True">
+                                                                    <Setter Property="Cursor" Value="Hand" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel>
+                                                            <TextBlock Text="{Binding Host}" FontWeight="SemiBold" />
+                                                            <TextBlock Text="{Binding CountText}" Foreground="{StaticResource CaptionBrush}"
+                                                                       FontSize="13" />
+                                                            <ItemsControl ItemsSource="{Binding Links}" Margin="0,4,12,0">
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate>
+                                                                        <Grid Margin="0,1">
+                                                                            <Grid.ColumnDefinitions>
+                                                                                <ColumnDefinition Width="*" />
+                                                                                <ColumnDefinition Width="Auto" />
+                                                                            </Grid.ColumnDefinitions>
+                                                                            <TextBox Text="{Binding Url, Mode=OneWay}" IsReadOnly="True"
+                                                                                     BorderThickness="0" Background="Transparent"
+                                                                                     Padding="0" FontSize="12"
+                                                                                     Foreground="{StaticResource AccentLightBrush}"
+                                                                                     TextWrapping="Wrap" ToolTip="{Binding Url, Mode=OneWay}" />
+                                                                            <TextBlock Grid.Column="1" Text="{Binding StatusText}"
+                                                                                       Foreground="{Binding StatusBrush}"
+                                                                                       FontSize="11" FontWeight="SemiBold"
+                                                                                       VerticalAlignment="Center" Margin="8,0,0,0" />
+                                                                        </Grid>
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+                                                        </StackPanel>
+                                                        <!-- .hs：右侧 13px 状态（有效时为「点击下载」） -->
+                                                        <TextBlock Grid.Column="1" Text="{Binding StatusText}"
+                                                                   Foreground="{Binding StatusBrush}" FontSize="13"
+                                                                   VerticalAlignment="Center" Margin="12,0,0,0" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <!-- 帖子列表的空态 / 加载 / 报错（Web .empty），由 SearchEmpty.Show 填内容 -->
+                <ContentControl x:Name="WorkEmpty" Visibility="Collapsed" />
+            </Grid>
+
+            <Grid x:Name="MakerPane" Visibility="Collapsed">
+                <!-- 社团作品卡片网格（RG 搜索：点击作品后自动用其 RJ 号搜索 AS）；虚拟化换行网格，百级卡片只渲染视口内 -->
+                <ListBox x:Name="MakerList" Background="Transparent"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.CanContentScroll="True"
+                         VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Standard"
+                         ScrollViewer.ScrollChanged="MakerList_ScrollChanged"
+                         SelectionChanged="MakerList_SelectionChanged">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <!-- 排布同 Web .grid.cards：列宽下限 150、单行最多 8 列、gap 12、卡片高宽比 1.5 -->
+                            <ctrl:VirtualizingWrapPanel MinItemWidth="150" MaxColumns="8"
+                                                        ItemGap="12" ItemAspect="1.5" />
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemContainerStyle>
+                        <!-- 卡片拉伸填满单元格；间距由网格自己排，容器不再带外边距 -->
+                        <!-- 容器只承载卡片：不画悬停/选中底色（悬停描边由卡片 ClickCard 自己画） -->
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Margin" Value="0" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <ContentPresenter />
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <!-- 尺寸由网格给（宽随窗口、高 = 宽 × 1.5）：封面占 2/3、标题占 1/3，同 Web .card.mk -->
+                            <Border Padding="0" ClipToBounds="True" Opacity="{Binding CardOpacity}">
+                                <!-- 置灰的卡片（在库 / 下载中 / 不喜欢 / AS·无）悬停不描边（Web .card.dim:hover） -->
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource ClickCard}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Dimmed}" Value="True">
+                                                <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="2*" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+                                    <Grid>
+                                        <!-- 封面（Web .cover 底色 #15151a）：图用 ImageBrush 画在带圆角的 Border 上，顶角随卡片圆角裁切 -->
+                                        <Border CornerRadius="9,9,0,0" Background="#15151A" />
+                                        <Border CornerRadius="9,9,0,0">
                                             <Border.Background>
                                                 <ImageBrush ImageSource="{Binding Thumb}" Stretch="UniformToFill" />
                                             </Border.Background>
                                         </Border>
-                                    </Border>
-                                    <StackPanel Grid.Column="1">
-                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"
-                                                   Margin="0,0,0,4" />
-                                        <TextBlock Text="{Binding Minor}" Foreground="{StaticResource CaptionBrush}"
-                                                   FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,6" />
-                                        <!-- .rs：最多 4 行 -->
-                                        <TextBlock Text="{Binding Snippet}" Foreground="{StaticResource CaptionBrush}"
-                                                   FontSize="12.5" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
-                                                   LineHeight="18" LineStackingStrategy="BlockLineHeight" MaxHeight="72" />
-                                    </StackPanel>
-                                    <TextBlock Grid.Column="2" Text="{Binding ScanText}" Foreground="{Binding ScanBrush}"
-                                               FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Top"
-                                               Margin="12,0,0,0" />
-                                    <!-- 手动组合下载：优先 rapidgator，失效分卷用其它网盘同名分卷补齐（对齐 Web 端 combineDownload 的 .combine-btn） -->
-                                    <Button Grid.Column="3" Content="组合下载" FontSize="12.5" Padding="10,5"
-                                            Margin="12,0,0,0" VerticalAlignment="Top"
-                                            ToolTip="优先 rapidgator，失效分卷用其它网盘同名分卷补齐后下载"
-                                            Click="CombineDownload_Click" />
-                                </Grid>
-                                <!-- 内联网盘卡片（Web .rhosts .host）：抓取到的下载链接 + 自动检测；全部有效时整卡可点下载 -->
-                                <ItemsControl ItemsSource="{Binding Hosts}" Visibility="{Binding HostsVisibility}"
-                                              Margin="0,8,0,0">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Background="{StaticResource ButtonBrush}" CornerRadius="10"
-                                                    BorderThickness="1" Padding="14" Margin="0,6,0,0"
-                                                    MouseLeftButtonUp="HostCard_MouseUp">
-                                                <Border.Style>
-                                                    <Style TargetType="Border">
-                                                        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+                                        <!-- RJ 角标（Web .badge.rj：rgba(0,0,0,.62)、圆角 6、内距 1/7） -->
+                                        <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6"
+                                                Background="#9E000000" CornerRadius="6" Padding="7,1">
+                                            <TextBlock Text="{Binding WorkId}" Foreground="#F3F3F3" FontSize="11" />
+                                        </Border>
+                                        <!-- 已在库角标（.badge.lib） -->
+                                        <Border VerticalAlignment="Bottom" Margin="6" Background="#E66E6E7A"
+                                                CornerRadius="6" Padding="7,1" Visibility="{Binding LibBadgeVisibility}">
+                                            <TextBlock Text="{Binding StateText}" Foreground="#F3F3F3"
+                                                       FontSize="11" HorizontalAlignment="Center" />
+                                        </Border>
+                                        <!-- AS 扫描状态角标（.badge.as）：底色表达状态（有帖绿 / 失败红 / 其余黑），文字浅色 -->
+                                        <Border VerticalAlignment="Bottom" Margin="6" Background="{Binding AsBadgeBg}"
+                                                CornerRadius="6" Padding="7,1" Visibility="{Binding AsBadgeVisibility}">
+                                            <TextBlock Text="{Binding AsStatusText}" Foreground="#F3F3F3"
+                                                       FontSize="11" HorizontalAlignment="Center" />
+                                        </Border>
+                                        <!-- 下载状态角标（与下载页同步；Web rgba(0,0,0,.72) 底 + 状态色文字） -->
+                                        <Border VerticalAlignment="Bottom" Margin="6" Background="#B8000000"
+                                                CornerRadius="6" Padding="7,1" Visibility="{Binding DownBadgeVisibility}">
+                                            <TextBlock Text="{Binding DownText}" Foreground="{Binding DownBrush}"
+                                                       FontSize="11" HorizontalAlignment="Center" />
+                                        </Border>
+                                        <!-- 作品类型角标（右上角，Web .card.mk .badge.type：最宽 45%，不压左上角作品号；
+                                             卡片最窄 150，故定宽上限 96 —— XAML 里不能引用本程序集的转换器） -->
+                                        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6"
+                                                Background="#9E000000" CornerRadius="6" Padding="7,1" MaxWidth="96"
+                                                Visibility="{Binding TypeBadgeVisibility}">
+                                            <TextBlock Text="{Binding TypeText}" Foreground="#F3F3F3" FontSize="11"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </Border>
+                                        <!-- 不喜欢按钮（右上角，有类型角标时排在其下；Web .cover .dislike：26px 圆）：命中后跳过 AS 搜索、置灰，可再次点击取消 -->
+                                        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="{Binding DislikeMargin}"
+                                                Width="26" Height="26" CornerRadius="13" Cursor="Hand"
+                                                Background="{Binding DislikeBg}" ToolTip="{Binding DislikeTip}"
+                                                Visibility="{Binding DislikeBtnVisibility}"
+                                                PreviewMouseLeftButtonDown="DislikeButton_MouseDown">
+                                            <TextBlock Text="&#x1F44E;" FontSize="13" Opacity="{Binding DislikeIconOpacity}"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                    </Grid>
+                                    <!-- 底部区（Web .mk-foot，占 1/3）：标题最多两行 + 卡内常驻按钮 [结果列表][自动下载]，
+                                         按钮默认禁用，AS 扫出帖子后才可用 -->
+                                    <Grid Grid.Row="1">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="*" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="Medium"
+                                                   TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                                   LineHeight="18" LineStackingStrategy="BlockLineHeight" MaxHeight="36"
+                                                   VerticalAlignment="Top" Margin="10,8,10,0" />
+                                        <Grid Grid.Row="1" Margin="8,4,8,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="6" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Content="{Binding ListText}" Style="{StaticResource CardActionButton}"
+                                                    IsEnabled="{Binding AsHasPosts}" Click="MakerCardList_Click" />
+                                            <Button Grid.Column="2" Content="{Binding AutoText}" IsEnabled="{Binding AutoEnabled}"
+                                                    Click="MakerCardAuto_Click">
+                                                <!-- .mcard-actions button.primary：可用时强调色填充 -->
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource CardActionButton}">
                                                         <Style.Triggers>
-                                                            <MultiDataTrigger>
-                                                                <MultiDataTrigger.Conditions>
-                                                                    <Condition Binding="{Binding CanDownload}" Value="True" />
-                                                                    <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
-                                                                </MultiDataTrigger.Conditions>
+                                                            <Trigger Property="IsEnabled" Value="True">
+                                                                <Setter Property="Background" Value="{StaticResource AccentBrush}" />
                                                                 <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
-                                                            </MultiDataTrigger>
-                                                            <DataTrigger Binding="{Binding CanDownload}" Value="True">
-                                                                <Setter Property="Cursor" Value="Hand" />
-                                                            </DataTrigger>
+                                                                <Setter Property="Foreground" Value="White" />
+                                                            </Trigger>
                                                         </Style.Triggers>
                                                     </Style>
-                                                </Border.Style>
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <StackPanel>
-                                                        <TextBlock Text="{Binding Host}" FontWeight="SemiBold" />
-                                                        <TextBlock Text="{Binding CountText}" Foreground="{StaticResource CaptionBrush}"
-                                                                   FontSize="13" />
-                                                        <ItemsControl ItemsSource="{Binding Links}" Margin="0,4,12,0">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate>
-                                                                    <Grid Margin="0,1">
-                                                                        <Grid.ColumnDefinitions>
-                                                                            <ColumnDefinition Width="*" />
-                                                                            <ColumnDefinition Width="Auto" />
-                                                                        </Grid.ColumnDefinitions>
-                                                                        <TextBox Text="{Binding Url, Mode=OneWay}" IsReadOnly="True"
-                                                                                 BorderThickness="0" Background="Transparent"
-                                                                                 Padding="0" FontSize="12"
-                                                                                 Foreground="{StaticResource AccentLightBrush}"
-                                                                                 TextWrapping="Wrap" ToolTip="{Binding Url, Mode=OneWay}" />
-                                                                        <TextBlock Grid.Column="1" Text="{Binding StatusText}"
-                                                                                   Foreground="{Binding StatusBrush}"
-                                                                                   FontSize="11" FontWeight="SemiBold"
-                                                                                   VerticalAlignment="Center" Margin="8,0,0,0" />
-                                                                    </Grid>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                    </StackPanel>
-                                                    <!-- .hs：右侧 13px 状态（有效时为「点击下载」） -->
-                                                    <TextBlock Grid.Column="1" Text="{Binding StatusText}"
-                                                               Foreground="{Binding StatusBrush}" FontSize="13"
-                                                               VerticalAlignment="Center" Margin="12,0,0,0" />
-                                                </Grid>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </StackPanel>
-                        </Border>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
-
-            <!-- 社团作品卡片网格（RG 搜索：点击作品后自动用其 RJ 号搜索 AS）；虚拟化换行网格，百级卡片只渲染视口内 -->
-            <ListBox x:Name="MakerList" Visibility="Collapsed" Background="Transparent"
-                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                     ScrollViewer.CanContentScroll="True"
-                     VirtualizingPanel.IsVirtualizing="True"
-                     VirtualizingPanel.VirtualizationMode="Standard"
-                     ScrollViewer.ScrollChanged="MakerList_ScrollChanged"
-                     SelectionChanged="MakerList_SelectionChanged">
-                <ListBox.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <!-- 排布同 Web .grid.cards：列宽下限 150、单行最多 8 列、gap 12、卡片高宽比 1.5 -->
-                        <ctrl:VirtualizingWrapPanel MinItemWidth="150" MaxColumns="8"
-                                                    ItemGap="12" ItemAspect="1.5" />
-                    </ItemsPanelTemplate>
-                </ListBox.ItemsPanel>
-                <ListBox.ItemContainerStyle>
-                    <!-- 卡片拉伸填满单元格；间距由网格自己排，容器不再带外边距 -->
-                    <!-- 容器只承载卡片：不画悬停/选中底色（悬停描边由卡片 ClickCard 自己画） -->
-                    <Style TargetType="ListBoxItem">
-                        <Setter Property="Margin" Value="0" />
-                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                        <Setter Property="VerticalContentAlignment" Value="Stretch" />
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate TargetType="ListBoxItem">
-                                    <ContentPresenter />
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
-                </ListBox.ItemContainerStyle>
-                <ListBox.ItemTemplate>
-                    <DataTemplate>
-                        <!-- 尺寸由网格给（宽随窗口、高 = 宽 × 1.5）：封面占 2/3、标题占 1/3，同 Web .card.mk -->
-                        <Border Style="{StaticResource ClickCard}" Padding="0" ClipToBounds="True"
-                                Opacity="{Binding CardOpacity}">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="2*" />
-                                    <RowDefinition Height="*" />
-                                </Grid.RowDefinitions>
-                                <Grid>
-                                    <!-- 封面（Web .cover 底色 #15151a）：图用 ImageBrush 画在带圆角的 Border 上，顶角随卡片圆角裁切 -->
-                                    <Border CornerRadius="9,9,0,0" Background="#15151A" />
-                                    <Border CornerRadius="9,9,0,0">
-                                        <Border.Background>
-                                            <ImageBrush ImageSource="{Binding Thumb}" Stretch="UniformToFill" />
-                                        </Border.Background>
-                                    </Border>
-                                    <!-- RJ 角标（Web .badge.rj：rgba(0,0,0,.62)、圆角 6、内距 1/7） -->
-                                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6"
-                                            Background="#9E000000" CornerRadius="6" Padding="7,1">
-                                        <TextBlock Text="{Binding WorkId}" Foreground="#F3F3F3" FontSize="11" />
-                                    </Border>
-                                    <!-- 已在库角标（.badge.lib） -->
-                                    <Border VerticalAlignment="Bottom" Margin="6" Background="#E66E6E7A"
-                                            CornerRadius="6" Padding="7,1" Visibility="{Binding LibBadgeVisibility}">
-                                        <TextBlock Text="{Binding StateText}" Foreground="#F3F3F3"
-                                                   FontSize="11" HorizontalAlignment="Center" />
-                                    </Border>
-                                    <!-- AS 扫描状态角标（.badge.as）：底色表达状态（有帖绿 / 失败红 / 其余黑），文字浅色 -->
-                                    <Border VerticalAlignment="Bottom" Margin="6" Background="{Binding AsBadgeBg}"
-                                            CornerRadius="6" Padding="7,1" Visibility="{Binding AsBadgeVisibility}">
-                                        <TextBlock Text="{Binding AsStatusText}" Foreground="#F3F3F3"
-                                                   FontSize="11" HorizontalAlignment="Center" />
-                                    </Border>
-                                    <!-- 下载状态角标（与下载页同步；Web rgba(0,0,0,.72) 底 + 状态色文字） -->
-                                    <Border VerticalAlignment="Bottom" Margin="6" Background="#B8000000"
-                                            CornerRadius="6" Padding="7,1" Visibility="{Binding DownBadgeVisibility}">
-                                        <TextBlock Text="{Binding DownText}" Foreground="{Binding DownBrush}"
-                                                   FontSize="11" HorizontalAlignment="Center" />
-                                    </Border>
-                                    <!-- 不喜欢按钮（右上角，Web .cover .dislike：26px 圆）：命中后跳过 AS 搜索、置灰，可再次点击取消 -->
-                                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6"
-                                            Width="26" Height="26" CornerRadius="13" Cursor="Hand"
-                                            Background="{Binding DislikeBg}" ToolTip="{Binding DislikeTip}"
-                                            Visibility="{Binding DislikeBtnVisibility}"
-                                            PreviewMouseLeftButtonDown="DislikeButton_MouseDown">
-                                        <TextBlock Text="&#x1F44E;" FontSize="13" Opacity="{Binding DislikeIconOpacity}"
-                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    </Border>
-                                </Grid>
-                                <!-- 底部区（Web .mk-foot，占 1/3）：标题最多两行 + 卡内常驻按钮 [结果列表][自动下载]，
-                                     按钮默认禁用，AS 扫出帖子后才可用 -->
-                                <Grid Grid.Row="1">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="*" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-                                    <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="Medium"
-                                               TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
-                                               LineHeight="18" LineStackingStrategy="BlockLineHeight" MaxHeight="36"
-                                               VerticalAlignment="Top" Margin="10,8,10,0" />
-                                    <Grid Grid.Row="1" Margin="8,4,8,8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="6" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Button Content="{Binding ListText}" Style="{StaticResource CardActionButton}"
-                                                IsEnabled="{Binding AsHasPosts}" Click="MakerCardList_Click" />
-                                        <Button Grid.Column="2" Content="{Binding AutoText}" IsEnabled="{Binding AutoEnabled}"
-                                                Click="MakerCardAuto_Click">
-                                            <!-- .mcard-actions button.primary：可用时强调色填充 -->
-                                            <Button.Style>
-                                                <Style TargetType="Button" BasedOn="{StaticResource CardActionButton}">
-                                                    <Style.Triggers>
-                                                        <Trigger Property="IsEnabled" Value="True">
-                                                            <Setter Property="Background" Value="{StaticResource AccentBrush}" />
-                                                            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
-                                                            <Setter Property="Foreground" Value="White" />
-                                                        </Trigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Button.Style>
-                                        </Button>
+                                                </Button.Style>
+                                            </Button>
+                                        </Grid>
                                     </Grid>
                                 </Grid>
-                            </Grid>
-                        </Border>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <!-- 社团网格的空态 / 加载 / 报错（Web .empty），由 SearchEmpty.Show 填内容 -->
+                <ContentControl x:Name="MakerEmpty" Visibility="Collapsed" />
+            </Grid>
 
-            <!-- FANBOX 来源的结果区（作家卡 / 作家主页作品网格），与上面的 DLsite 结果互斥显示。
+            <!-- FANBOX 系来源的结果区（作家卡 / 作家主页作品网格 / 作品详情），与上面的 DLsite 结果互斥显示。
                  这里只放空容器、由代码塞入 FanboxSearchView：XAML 里引用本程序集类型会触发
                  WPF 的临时程序集编译（构建报 CS2001 找不到 *_Content.g.cs），同音频条的既有做法。 -->
             <ContentControl x:Name="FanboxHost" Visibility="Collapsed" />
@@ -360,18 +386,8 @@
             <!-- E-Hentai 来源的结果区（画廊网格 / 画廊详情），同样由代码塞入 EhentaiSearchView -->
             <ContentControl x:Name="EhentaiHost" Visibility="Collapsed" />
 
-            <!-- pixiv 来源的结果区（作品网格 / 作品详情），同样由代码塞入 PixivSearchView -->
+            <!-- Pixiv 来源的结果区（作品网格 / 作品详情），同样由代码塞入 PixivSearchView -->
             <ContentControl x:Name="PixivHost" Visibility="Collapsed" />
-
-            <!-- 查询加载遮罩 -->
-            <Border x:Name="LoadingOverlay" Background="#96000000" Visibility="Collapsed">
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <ProgressBar IsIndeterminate="True" Width="220" Height="6"
-                                 Foreground="{StaticResource AccentLightBrush}" />
-                    <TextBlock x:Name="LoadingText" Text="正在查询…" Margin="0,12,0,0"
-                               HorizontalAlignment="Center" Foreground="{StaticResource TextBrush}" />
-                </StackPanel>
-            </Border>
         </Grid>
     </Grid>
 </UserControl>

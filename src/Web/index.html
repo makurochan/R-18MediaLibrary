@@ -29,12 +29,20 @@
     <div id="content"></div>
   </main>
 </div>
+<!-- 切走的作品搜索页整页 DOM 藏在这里，点导航回来再挪回 #content（core.js 的 saveSectionState / navTo） -->
+<div id="sectionStash" hidden></div>
 
+<!-- 看图：左上「← 返回」+ 标题「文件名　i / N」（同视频覆盖层），‹ › 到头置灰、不循环（viewer.js 的 LB） -->
 <div id="lightbox" class="lightbox">
-  <button class="lb-btn lb-close" onclick="LB.close()">✕</button>
-  <button class="lb-btn lb-prev" onclick="LB.step(-1)">‹</button>
-  <img id="lbimg" alt="">
-  <button class="lb-btn lb-next" onclick="LB.step(1)">›</button>
+  <div class="vtop">
+    <button class="icon-btn" onclick="LB.close()">← 返回</button>
+    <span id="lbtitle" class="vtitle"></span>
+  </div>
+  <div id="lbstage" class="lb-stage">
+    <button class="lb-btn lb-prev" id="lbprev" onclick="LB.step(-1)">‹</button>
+    <img id="lbimg" alt="">
+    <button class="lb-btn lb-next" id="lbnext" onclick="LB.step(1)">›</button>
+  </div>
 </div>
 
 <div id="picker" class="overlay"><div class="card2" id="pickerBox"></div></div>
@@ -59,7 +67,7 @@
 
 <div id="videoOverlay" class="voverlay">
   <div class="vtop">
-    <button class="icon-btn" onclick="closeVideo()">✕ 关闭</button>
+    <button class="icon-btn" onclick="closeVideo()">← 返回</button>
     <button class="icon-btn" id="vprev" onclick="videoPrev()">‹ 上一个</button>
     <button class="icon-btn" id="vnext" onclick="videoNext()">下一个 ›</button>
     <span id="vtitle" class="vtitle"></span>

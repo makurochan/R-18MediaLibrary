@@ -285,7 +285,8 @@ public static class Db
                     -- 社团监控见过的作品（判"新"用的是"这个作品号见没见过"，DLsite 社团页没有可比的水位线）。
                     -- state：base = 添加监控时已有、不下；pending = 新作品，还在等论坛出资源（每轮重找，过期作废）；
                     -- backfill = 添加时选了「全部下载」的已有作品（只找一次源）；queued = 已入队；
-                    -- done = 已在库 / 队列或被标不喜欢，无需处理；nosource = 一次没找到源的已有作品；expired = 等太久放弃。
+                    -- done = 已在库 / 队列或被标不喜欢，无需处理；nosource = 一次没找到源的已有作品；expired = 等太久放弃；
+                    -- filtered = 不符合该监控的筛选条件（改筛选时重新放回 pending 再判一次）。
                     CREATE TABLE IF NOT EXISTS "dlsite_watch_works" (
                         "maker_id" text NOT NULL,
                         "work_id" text NOT NULL,
@@ -409,6 +410,13 @@ public static class Db
             {
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = "ALTER TABLE \"dlsite_watch\" ADD COLUMN \"kind\" text";
+                cmd.ExecuteNonQuery();
+            }
+            // DLsite 监控的筛选条件（JSON，空 = 不限），见 Services/DlsiteWatchFilter
+            if (dwColumns.Count > 0 && !dwColumns.Contains("filter"))
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "ALTER TABLE \"dlsite_watch\" ADD COLUMN \"filter\" text";
                 cmd.ExecuteNonQuery();
             }
 

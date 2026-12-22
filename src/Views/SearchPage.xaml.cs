@@ -143,6 +143,12 @@ public class MakerWorkItem : INotifyPropertyChanged
     public string Title { get; init; } = "";
     public string ThumbUrl { get; init; } = "";
 
+    /// <summary>作品类型（右上角角标，Web .badge.type）；空 = 不显示角标。</summary>
+    public string TypeText { get; init; } = "";
+    public Visibility TypeBadgeVisibility => TypeText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>不喜欢按钮的位置：有类型角标时排在角标下面（Web .dislike.below-type 的 top: 30px）。</summary>
+    public Thickness DislikeMargin => TypeText.Length > 0 ? new Thickness(6, 30, 6, 6) : new Thickness(6);
+
     /// <summary>已在库（works 表已有记录）：卡片置灰降亮。</summary>
     public bool InLib { get; init; }
 
@@ -150,14 +156,17 @@ public class MakerWorkItem : INotifyPropertyChanged
     public string StateText { get; init; } = "";
 
     /// <summary>卡片不透明度：已在库 / 下载中 / 不喜欢 / AS·无（均无需再 AS 搜索）的作品降到 0.5 以示区别（Web .card.dim）。</summary>
-    public double CardOpacity => InLib || DownActive || Disliked || AsEmpty ? 0.5 : 1.0;
+    public double CardOpacity => Dimmed ? 0.5 : 1.0;
+
+    /// <summary>置灰：降亮且悬停不描边（Web .card.dim / .card.dim:hover）。</summary>
+    public bool Dimmed => InLib || DownActive || Disliked || AsEmpty;
 
     // AS·无：命中 7 天缓存或本次扫出无结果 → 卡片置灰，角标显示可再扫倒计时
     private bool _asEmpty;
     public bool AsEmpty
     {
         get => _asEmpty;
-        set { _asEmpty = value; OnPropertyChanged(); OnPropertyChanged(nameof(CardOpacity)); }
+        set { _asEmpty = value; OnPropertyChanged(); OnPropertyChanged(nameof(CardOpacity)); OnPropertyChanged(nameof(Dimmed)); }
     }
     /// <summary>AS·无 缓存到期（可再次扫描）的时刻，用于倒计时显示。</summary>
     public DateTime AsExpiry { get; set; }
@@ -172,6 +181,7 @@ public class MakerWorkItem : INotifyPropertyChanged
             _disliked = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(CardOpacity));
+            OnPropertyChanged(nameof(Dimmed));
             OnPropertyChanged(nameof(DislikeBg));
             OnPropertyChanged(nameof(DislikeTip));
             OnPropertyChanged(nameof(DislikeIconOpacity));
@@ -195,6 +205,7 @@ public class MakerWorkItem : INotifyPropertyChanged
             _downActive = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(CardOpacity));
+            OnPropertyChanged(nameof(Dimmed));
             OnPropertyChanged(nameof(LibBadgeVisibility));
             OnPropertyChanged(nameof(AsBadgeVisibility));
             OnPropertyChanged(nameof(DownBadgeVisibility));
@@ -270,7 +281,10 @@ public class MakerWorkItem : INotifyPropertyChanged
     }
 
     private string _autoText = "";
-    /// <summary>卡内「自动下载」按钮文案：自动下载 → 入队中… → 已入队（入队后保持禁用，避免重复入队）。</summary>
+    /// <summary>
+    /// 卡内「自动下载」按钮文案：自动下载 → 入队中… → 已入队（入队后保持禁用，避免重复入队）。
+    /// 入队交给服务端同一条流水线（WebServer.StartAutoDownloadAsync，即 Web /api/autodownload），由它去找下载源。
+    /// </summary>
     public string AutoText
     {
         get => _autoText.Length > 0 ? _autoText : I18n.Tr("自动下载");
@@ -310,13 +324,16 @@ public partial class SearchPage : UserControl
     private int _makerPage;          // 已加载到第几页（0=未加载）
     private bool _makerHasMore;
     private bool _makerLoading;
+    private bool _makerReady;        // 首页作品已取到：之前不显示「自动下载」「监控社团」（Web 等首页返回再显示）
+    private string _makerCountText = "";   // 社团网格的计数行「N 个作品」，从帖子列表返回时恢复（Web makerState.countText）
+    private DateTime _makerRetryAfter;     // 翻页失败后的退避：这之前不再请求（Web pagedObserver 的 5 秒）
 
     // 未在库作品的 AS 扫描队列：按 3 秒间隔逐个探测可下载性
     private readonly Queue<MakerWorkItem> _scanQueue = new();
     private bool _makerScanning;
 
-    // 自动下载（社团/目录作品网格）：开启后 AS 扫描命中即自动检测网盘链接并加入下载，
-    // 无需逐个点开。开启时弹窗选定一次媒体库，本次开启期间所有自动下载都进该库。
+    // 自动下载（社团/目录作品网格）：开启后 AS 扫描命中帖子即交服务端自动下载（同 Web toggleAutoAll），
+    // 无需逐个点开。开启时弹窗选定一次媒体库（没有媒体库就落点留空照样开），本次开启期间所有自动下载都进该库。
     private bool _autoDownload;
     private bool _makerWatched;      // 当前社团是否已在 DLsite 社团监控里（工具栏「✓ 已监控」）
     private string? _autoDownFolder;
@@ -374,11 +391,11 @@ public partial class SearchPage : UserControl
             _ => "7",
         });
 
-        // FANBOX 结果区的计数与「返回作家列表」按钮由本页的搜索栏统一呈现
+        // FANBOX 结果区的计数与返回按钮由本页的搜索栏统一呈现
         FanboxView.StatusChanged += text =>
         {
-            CountText.Text = text;
-            CountText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (IsFanbox)
+                SetCount(text);
         };
         FanboxView.BackAvailabilityChanged += available =>
         {
@@ -392,10 +409,8 @@ public partial class SearchPage : UserControl
         // E-Hentai 结果区的计数与返回按钮同样由本页的搜索栏统一呈现
         EhentaiView.StatusChanged += text =>
         {
-            if (_source != SourceEhentai)
-                return;
-            CountText.Text = text;
-            CountText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (_source == SourceEhentai)
+                SetCount(text);
         };
         EhentaiView.BackAvailabilityChanged += available =>
         {
@@ -415,10 +430,8 @@ public partial class SearchPage : UserControl
         };
         PixivView.StatusChanged += text =>
         {
-            if (_source != SourcePixiv)
-                return;
-            CountText.Text = text;
-            CountText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (_source == SourcePixiv)
+                SetCount(text);
         };
         PixivView.BackAvailabilityChanged += available =>
         {
@@ -517,11 +530,11 @@ public partial class SearchPage : UserControl
     /// </summary>
     private void ApplySource()
     {
-        InputBox.ToolTip = SourceHint(_source);
+        ApplyInputHint();
 
         // 全部收起
-        ResultList.Visibility = Visibility.Collapsed;
-        MakerList.Visibility = Visibility.Collapsed;
+        WorkPane.Visibility = Visibility.Collapsed;
+        MakerPane.Visibility = Visibility.Collapsed;
         FanboxHost.Visibility = Visibility.Collapsed;
         EhentaiHost.Visibility = Visibility.Collapsed;
         PixivHost.Visibility = Visibility.Collapsed;
@@ -551,8 +564,7 @@ public partial class SearchPage : UserControl
         if (_source == SourcePixiv)
         {
             PixivHost.Visibility = Visibility.Visible;
-            CountText.Text = PixivView.CurrentStatus;
-            CountText.Visibility = CountText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            SetCount(PixivView.CurrentStatus);
             PixivBackButton.Content = PixivView.BackLabel;
             PixivBackButton.Visibility = PixivView.CanGoBack ? Visibility.Visible : Visibility.Collapsed;
             SyncPixivDownloadButton();
@@ -562,8 +574,7 @@ public partial class SearchPage : UserControl
         if (_source == SourceEhentai)
         {
             EhentaiHost.Visibility = Visibility.Visible;
-            CountText.Text = EhentaiView.CurrentStatus;
-            CountText.Visibility = CountText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            SetCount(EhentaiView.CurrentStatus);
             EhentaiBackButton.Content = EhentaiView.BackLabel;
             EhentaiBackButton.Visibility = EhentaiView.CanGoBack ? Visibility.Visible : Visibility.Collapsed;
             SyncEhentaiDetailButtons();
@@ -571,28 +582,43 @@ public partial class SearchPage : UserControl
         }
 
         FanboxHost.Visibility = Visibility.Visible;
-        CountText.Text = FanboxView.CurrentStatus;
-        CountText.Visibility = CountText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        SetCount(FanboxView.CurrentStatus);
         FanboxBackButton.Content = FanboxView.BackLabel;
         FanboxBackButton.Visibility = FanboxView.CanGoBack ? Visibility.Visible : Visibility.Collapsed;
         SyncFanboxDownloadButton();
     }
 
-    /// <summary>把 FANBOX 详情页那颗「下载」的文案/可用性/显隐同步到搜索栏（只在详情层出现）。</summary>
+    /// <summary>计数行（Web .count）：只放计数，空时整行收起。</summary>
+    private void SetCount(string text)
+    {
+        CountText.Text = text;
+        CountText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 详情「下载」三个来源同一套样式（Web：可下载时 .primary，已下载 / 下载中 / 未赞助 / 入队中是普通的禁用按钮，
+    /// 不留半透明的蓝底）。
+    /// </summary>
+    private void ApplyDetailDownloadStyle(Button button, bool enabled) =>
+        button.Style = TryFindResource(enabled ? "AccentButton" : typeof(Button)) as Style;
+
+    /// <summary>把 FANBOX 详情页那颗「下载」的文案/可用性/显隐同步到搜索栏（只在详情层、详情取到后出现）。</summary>
     private void SyncFanboxDownloadButton()
     {
         FanboxDownloadButton.Content = FanboxView.DetailDownloadLabel;
         FanboxDownloadButton.IsEnabled = FanboxView.DetailDownloadEnabled;
+        ApplyDetailDownloadStyle(FanboxDownloadButton, FanboxView.DetailDownloadEnabled);
         FanboxDownloadButton.Visibility =
             IsFanbox && FanboxView.CanDownloadDetail
                 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>把 pixiv 详情页那颗「下载」的文案/可用性/显隐同步到搜索栏（只在详情层出现）。</summary>
+    /// <summary>把 Pixiv 详情页那颗「下载」的文案/可用性/显隐同步到搜索栏（只在详情层、详情取到后出现）。</summary>
     private void SyncPixivDownloadButton()
     {
         PixivDownloadButton.Content = PixivView.DetailDownloadLabel;
         PixivDownloadButton.IsEnabled = PixivView.DetailDownloadEnabled;
+        ApplyDetailDownloadStyle(PixivDownloadButton, PixivView.DetailDownloadEnabled);
         PixivDownloadButton.Visibility =
             _source == SourcePixiv && PixivView.CanDownloadDetail
                 ? Visibility.Visible : Visibility.Collapsed;
@@ -604,14 +630,12 @@ public partial class SearchPage : UserControl
         var show = _source == SourceEhentai && EhentaiView.CanDownloadDetail;
         EhentaiDownloadButton.Content = EhentaiView.DetailDownloadLabel;
         EhentaiDownloadButton.IsEnabled = EhentaiView.DetailDownloadEnabled;
-        // Web：可下载时是主按钮，已下载/下载中是普通的禁用按钮
-        EhentaiDownloadButton.Style = TryFindResource(
-            EhentaiView.DetailDownloadEnabled ? "AccentButton" : typeof(Button)) as Style;
+        ApplyDetailDownloadStyle(EhentaiDownloadButton, EhentaiView.DetailDownloadEnabled);
         EhentaiDownloadButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         EhentaiOpenButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>各来源的输入框占位提示（对齐 Web 的 SEARCH_SOURCES.placeholder）。</summary>
+    /// <summary>各来源的输入框占位提示（对齐 Web 的 SEARCH_SOURCES.placeholder，逐字一致）。</summary>
     private string SourceHint(string source) => source switch
     {
         SourceFanbox => FanboxSearchView.InputHint,
@@ -620,8 +644,34 @@ public partial class SearchPage : UserControl
             ? FanboxSearchView.FantiaAccountInputHint : FanboxSearchView.FantiaInputHint,
         SourceEhentai => EhentaiSearchView.InputHint,
         SourcePixiv => PixivSearchView.InputHint,
-        _ => I18n.Tr("输入作品号(RJ/BJ/VJ)、社团号(RG)或 DLsite 链接"),
+        _ => I18n.Tr("作品号(RJ/BJ/VJ)、社团号(RG) 或 DLsite 链接"),
     };
+
+    /// <summary>输入框提示：主题把 TextBox 的 Tag 画成水印（Web placeholder），同时留作 ToolTip。</summary>
+    private void ApplyInputHint()
+    {
+        var hint = SourceHint(_source);
+        InputBox.Tag = hint;
+        InputBox.ToolTip = hint;
+    }
+
+    /// <summary>
+    /// 开关按钮的激活态外观：on=强调色底+白字（等价 Web 的 .icon-btn.on，同 FANBOX 的「✓ 已监控」）；
+    /// off 清掉本地值回到主题按钮样式（保留悬停描边）。
+    /// </summary>
+    private void ApplyToggleState(Button btn, bool on)
+    {
+        if (!on)
+        {
+            btn.ClearValue(BackgroundProperty);
+            btn.ClearValue(BorderBrushProperty);
+            btn.ClearValue(ForegroundProperty);
+            return;
+        }
+        btn.Background = TryFindResource("AccentBrush") as Brush ?? Brushes.DodgerBlue;
+        btn.BorderBrush = TryFindResource("AccentBrush") as Brush;
+        btn.Foreground = Brushes.White;
+    }
 
     private void RetranslateUi()
     {
@@ -634,11 +684,11 @@ public partial class SearchPage : UserControl
         EhentaiOpenButton.ToolTip = I18n.Tr("在站点打开");
         PixivBackButton.Content = PixivView.BackLabel;
         PixivDownloadButton.Content = PixivView.DetailDownloadLabel;
-        BackButton.Content = _catalogUrl != null ? I18n.Tr("返回作品列表") : I18n.Tr("返回社团作品");
-        LoadingText.Text = I18n.Tr("正在查询…");
-        AutoDownloadButton.Content = _autoDownload ? I18n.Tr("自动下载：开") : I18n.Tr("自动下载：关");
-        SyncDlsiteWatchButton(DlsiteWatchButton.Visibility == Visibility.Visible);
-        InputBox.ToolTip = SourceHint(_source);
+        BackButton.Content = I18n.Tr("返回");
+        SetAutoDownload(_autoDownload);
+        if (DlsiteWatchButton.IsEnabled)
+            SyncDlsiteWatchButton(DlsiteWatchButton.Visibility == Visibility.Visible);
+        ApplyInputHint();
     }
 
     /// <summary>由下载管理页"重新搜索"触发：填入番号并自动搜索。</summary>
@@ -720,33 +770,40 @@ public partial class SearchPage : UserControl
     private void BackButton_Click(object sender, RoutedEventArgs e)
     {
         // 结果列表（来自社团）→ 社团作品列表
-        if (ResultList.Visibility == Visibility.Visible && _fromMaker)
+        if (WorkPane.Visibility == Visibility.Visible && _fromMaker)
             ShowMakerPage();
     }
 
+    /// <summary>切到帖子列表（Web showWorkPane）：计数行留空（同 Web runWorkSearch），从社团/目录点进来的才有「返回」。</summary>
     private void ShowResultsPage()
     {
         _dlsiteLevel = "results";
-        ResultList.Visibility = Visibility.Visible;
-        MakerList.Visibility = Visibility.Collapsed;
+        WorkPane.Visibility = Visibility.Visible;
+        MakerPane.Visibility = Visibility.Collapsed;
         BackButton.Visibility = _fromMaker ? Visibility.Visible : Visibility.Collapsed;
-        BackButton.Content = _catalogUrl != null ? I18n.Tr("返回作品列表") : I18n.Tr("返回社团作品");   // Web updateBackListBtn：无箭头
+        BackButton.Content = I18n.Tr("返回");   // 所有来源的返回一律「返回」
         // 仅当当前作品确认走 asmr.one 时，结果页顶部展示 asmr.one 直链下载横幅
         AsmrBanner.Visibility = _asmrForCurrent ? Visibility.Visible : Visibility.Collapsed;
         // 自动下载按钮仅在社团/目录作品网格上有意义
         AutoDownloadButton.Visibility = Visibility.Collapsed;
         DlsiteWatchButton.Visibility = Visibility.Collapsed;
+        SetCount("");
     }
 
+    /// <summary>
+    /// 切到社团/目录作品网格（Web showMakerPane / goBackToMaker）：恢复「N 个作品」计数行；
+    /// 「自动下载」「监控社团」只在首页作品取到之后出现。
+    /// </summary>
     private void ShowMakerPage()
     {
         _dlsiteLevel = "maker";
-        ResultList.Visibility = Visibility.Collapsed;
-        MakerList.Visibility = Visibility.Visible;
+        WorkPane.Visibility = Visibility.Collapsed;
+        MakerPane.Visibility = Visibility.Visible;
         BackButton.Visibility = Visibility.Collapsed;
         AsmrBanner.Visibility = Visibility.Collapsed;
-        AutoDownloadButton.Visibility = Visibility.Visible;
-        SyncDlsiteWatchButton(true);
+        AutoDownloadButton.Visibility = _makerReady ? Visibility.Visible : Visibility.Collapsed;
+        SyncDlsiteWatchButton(_makerReady);
+        SetCount(_makerCountText);
     }
 
     // ---------- 社团监控（有新作品自动下载）----------
@@ -766,10 +823,7 @@ public partial class SearchPage : UserControl
         DlsiteWatchButton.ToolTip = _makerWatched
             ? I18n.Tr("点击取消监控这个社团")
             : I18n.Tr("添加后按设定的间隔轮询，这个社团发新作品时自动下载");
-        if (_makerWatched)
-            DlsiteWatchButton.Foreground = (Brush)FindResource("AccentLightBrush");
-        else
-            DlsiteWatchButton.ClearValue(Control.ForegroundProperty);
+        ApplyToggleState(DlsiteWatchButton, _makerWatched);   // 已监控 = 强调色填充 + 白字（Web .icon-btn.on）
     }
 
     private async void DlsiteWatch_Click(object sender, RoutedEventArgs e)
@@ -779,7 +833,7 @@ public partial class SearchPage : UserControl
         if (_makerWatched)
         {
             if (!InAppDialog.Confirm(this,
-                    I18n.Format(I18n.Tr("不再监控社团「{name}」？已经下载的作品不受影响。"), ("name", makerId)),
+                    I18n.Format(I18n.Tr("不再监控社团「{name}」？\n已经下载的作品不受影响。"), ("name", makerId)),
                     I18n.Tr("确认"), danger: true))
                 return;
             DlsiteWatchService.Remove(makerId);
@@ -792,24 +846,25 @@ public partial class SearchPage : UserControl
         string? folder = null, lib = null;
         if (AppConfig.ReadMediaLibs().Count > 0)
         {
-            var dialog = new DownTargetDialog();
+            var dialog = new DownTargetDialog(label: makerId);
             if (!dialog.Show(this))
                 return;
             folder = dialog.SelectedFolder;
             lib = dialog.SelectedLib;
         }
-        var choice = InAppDialog.Choose(this,
-            I18n.Format(I18n.Tr("监控社团「{name}」，发布新作品时自动查找下载源并下载。社团现有的作品要一并下载吗？"), ("name", makerId)) + "\n\n" +
-            I18n.Tr("「只要新作品」＝从现在起，只下载今后新发布的作品；论坛暂时没有资源的会在之后每轮再找") + "\n" +
-            I18n.Tr("「全部下载」＝现有作品也逐个查找下载源并加入下载队列（已在库的跳过，数量多时要跑很久）"),
-            I18n.Tr("监控社团"),
-            [I18n.Tr("只要新作品"), I18n.Tr("全部下载")], out _);
-        if (choice < 0)
+        // 现有作品下不下：两张选项卡片（同 Web uiChoice，「只要新作品」在前）；Esc / 点空白 = 取消整个操作
+        var how = InAppDialog.Pick(this, I18n.Tr("监控社团"),
+            I18n.Format(I18n.Tr("监控社团「{name}」，发布新作品时自动查找下载源并下载。社团现有的作品要一并下载吗？"), ("name", makerId)),
+            ("new", "🆕", I18n.Tr("只要新作品"),
+                I18n.Tr("从现在起，只下载今后新发布的作品；论坛暂时没有资源的会在之后每轮再找")),
+            ("all", "🗂", I18n.Tr("全部下载"),
+                I18n.Tr("现有作品也逐个查找下载源并加入下载队列（已在库的跳过，数量多时要跑很久）")));
+        if (how is null)
             return;
 
         DlsiteWatchButton.IsEnabled = false;
         DlsiteWatchButton.Content = I18n.Tr("添加中…");
-        var (ok, message) = await DlsiteWatchService.AddAsync(makerId, 0, choice == 1, lib, folder);
+        var (ok, message) = await DlsiteWatchService.AddAsync(makerId, 0, how == "all", lib, folder);
         DlsiteWatchButton.IsEnabled = true;
         if (_makerId != makerId)
             return;   // 等待期间换了社团
@@ -818,7 +873,7 @@ public partial class SearchPage : UserControl
         if (ok)
             InAppDialog.Info(this, message, I18n.Tr("提示"));
         else
-            InAppDialog.Warn(this, message, I18n.Tr("提示"));
+            InAppDialog.Warn(this, string.IsNullOrEmpty(message) ? I18n.Tr("添加监控失败") : message, I18n.Tr("提示"));
     }
 
     /// <summary>
@@ -849,9 +904,13 @@ public partial class SearchPage : UserControl
                 await RunWorkSearchAsync(id);
                 break;
             default:
-                InAppDialog.Warn(this,
-                    I18n.Tr("请输入有效的作品号（RJ/BJ/VJ + 数字）、社团号（RG + 数字）或 DLsite 链接"),
-                    I18n.Tr("输入错误"));
+                // 认不出的输入：提示画在结果区（Web runSearch 的 .empty），不弹窗
+                _searchGeneration++;
+                _fromMaker = false;
+                _results.Clear();
+                _asmrForCurrent = false;
+                ShowResultsPage();
+                SearchEmpty.Show(WorkEmpty, new EmptyState(I18n.Tr("请输入作品号(RJ/BJ/VJ)、社团号(RG) 或 DLsite 链接")));
                 break;
         }
     }
@@ -868,38 +927,45 @@ public partial class SearchPage : UserControl
         _searchGeneration++;   // 作废旧的作品缩略图加载与帖子扫描
         _checksPaused = false;  // 新搜索：解除上次点击下载造成的校验暂停
         var checkToken = RestartCheckCts();
+        var generation = _searchGeneration;
         _results.Clear();
         _selectId = workId;
+        _asmrForCurrent = false;
+
+        // 先切到帖子列表并画上「正在查询…」（Web runWorkSearch：空态 / 加载 / 报错一律画在结果区，不弹窗）
+        ShowResultsPage();
+        SearchEmpty.Show(WorkEmpty, new EmptyState(I18n.Tr("正在查询…"), Loading: true));
 
         // 已下载过的作品提示用户（DB 查询放后台线程，点击搜索后按钮即时响应）
         var existed = await Task.Run(() => Db.Select(
-            "SELECT \"work_name\", \"down_time\" FROM \"works\" WHERE \"work_id\" = @w", ("@w", _selectId)));
+            "SELECT \"work_name\", \"down_time\" FROM \"works\" WHERE \"work_id\" = @w", ("@w", workId)));
+        if (generation != _searchGeneration)
+            return;
         if (existed is { Count: > 0 })
         {
             var workName = existed[0][0] as string ?? "";
             var downTime = existed[0][1]?.ToString() ?? "";
             if (!InAppDialog.Confirm(this,
-                    I18n.Format(I18n.Tr("{id} {name}\n该作品已于 {time} 加入过下载，是否继续搜索？"),
-                        ("id", _selectId), ("name", workName),
+                    I18n.Format(I18n.Tr("{id} {name}\n该作品已于 {time} 加入过下载，是否继续？"),
+                        ("id", workId), ("name", workName),
                         ("time", downTime.Length > 19 ? downTime[..19] : downTime)),
-                    I18n.Tr("已下载")))
+                    I18n.Tr("确认")))
             {
+                SearchEmpty.Show(WorkEmpty, null);
                 if (_fromMaker) ShowMakerPage();
                 return;
             }
         }
 
-        // 查询期间显示加载遮罩，网络请求在后台执行
-        LoadingOverlay.Visibility = Visibility.Visible;
-        var generation = _searchGeneration;
         List<AsSearchResult> results;
-        var searchFailed = false;
+        string? failure = null;
         try
         {
             // 先取 DL API 作品数据判定类型；音声(SOU)作品判断是否走 asmr.one
-            _workData = await DlsiteApi.GetWorkDataAsync(_selectId);
+            _workData = await DlsiteApi.GetWorkDataAsync(workId);
+            if (generation != _searchGeneration)
+                return;
             var isSou = string.Equals(_workData?.WorkType, "SOU", StringComparison.OrdinalIgnoreCase);
-            _asmrForCurrent = false;
 
             // SOU 且优先来源为 asmr.one：先校验 asmr.one 是否真的有该作品
             if (isSou && AppConfig.SouUsesAsmr)
@@ -909,11 +975,12 @@ public partial class SearchPage : UserControl
                 {
                     _asmrForCurrent = true;
                     ResetAsmrBanner();
+                    SearchEmpty.Show(WorkEmpty, null);
                     ShowResultsPage();
                     return;
                 }
-                LoadingText.Text = I18n.Tr("正在检查 asmr.one…");
-                var detail = await AsmrApi.GetWorkDetailAsync(AsmrApi.RjToId(_selectId));
+                SearchEmpty.Show(WorkEmpty, new EmptyState(I18n.Tr("正在检查 asmr.one…"), Loading: true));
+                var detail = await AsmrApi.GetWorkDetailAsync(AsmrApi.RjToId(workId));
                 if (generation != _searchGeneration)
                     return;
                 if (detail is { Files.Count: > 0 })
@@ -921,35 +988,43 @@ public partial class SearchPage : UserControl
                     // asmr.one 有该作品：直接走直链，不再请求 AS 论坛列表
                     _asmrForCurrent = true;
                     ResetAsmrBanner();
+                    SearchEmpty.Show(WorkEmpty, null);
                     ShowResultsPage();   // 空结果列表 + asmr.one 横幅
                     return;
                 }
                 // asmr.one 查无此作品：自动回退到 Anime-sharing 论坛
-                Logger.Info($"{_selectId} asmr.one 无此作品，回退到 Anime-sharing 搜索");
-                LoadingText.Text = I18n.Tr("正在查询…");
+                Logger.Info($"{workId} asmr.one 无此作品，回退到 Anime-sharing 搜索");
+                SearchEmpty.Show(WorkEmpty, new EmptyState(I18n.Tr("正在查询…"), Loading: true));
             }
 
-            // 请求失败与「没搜到」分开提示（失败时 TrySearchWorkAsync 回 null）
-            var found = await AnimeSharing.TrySearchWorkAsync(_selectId);
-            searchFailed = found == null;
+            // 请求失败与「没搜到」分开提示（失败时 TrySearchWorkAsync 回 null；文案同 Web /api/search 的 error）
+            var found = await AnimeSharing.TrySearchWorkAsync(workId);
+            if (found == null)
+                failure = I18n.Tr("AS 论坛搜索失败（网络或站点异常），请稍后重试");
             results = found ?? [];
         }
-        finally
+        catch (Exception e) when (e is not OutOfMemoryException)
         {
-            LoadingOverlay.Visibility = Visibility.Collapsed;
+            results = [];
+            failure = I18n.Format(I18n.Tr("查询失败：{error}"), ("error", e.Message));
         }
         if (generation != _searchGeneration)
             return;   // 期间又发起了新搜索
 
         ResetAsmrBanner();   // 非 asmr 路径：横幅按"是否 SOU 且优先 asmr"决定显隐（此处为隐藏）
 
-        if (results.Count == 0)
+        // 出错 / 没搜到：画在结果区（Web showEmpty），停在帖子列表这一层（从社团点进来的照样有「返回」）
+        if (failure != null)
         {
-            InAppDialog.Info(this, searchFailed ? I18n.Tr("AS 论坛搜索失败（网络或站点异常），请稍后重试") : I18n.Tr("无匹配数据"),
-                I18n.Tr("提示"));
-            if (_fromMaker) ShowMakerPage();
+            SearchEmpty.Show(WorkEmpty, new EmptyState(failure));
             return;
         }
+        if (results.Count == 0)
+        {
+            SearchEmpty.Show(WorkEmpty, new EmptyState(I18n.Tr("无匹配数据")));
+            return;
+        }
+        SearchEmpty.Show(WorkEmpty, null);
 
         // 已确认下不了的帖子照样列出（Web /api/search 的 dead），全是这种帖子即记成「AS · 无」
         var dead = await Task.Run(() =>
@@ -1131,39 +1206,47 @@ public partial class SearchPage : UserControl
     /// <summary>按社团号（RG）拉取该社团作品列表，展示供用户点选。</summary>
     private async Task RunMakerSearchAsync(string makerId)
     {
-        _searchGeneration++;
-        _makerGeneration++;
-        _results.Clear();
-        _makerWorks.Clear();
-        _scanQueue.Clear();
-        _makerId = makerId;
-        _makerWatched = DlsiteWatchService.IsWatched(makerId);
-        _catalogUrl = null;
-        _makerPage = 0;
-        _makerHasMore = true;
-        _fromMaker = false;
-        ShowMakerPage();
+        ResetMakerGrid(makerId, null);
         await LoadMakerPageAsync();
     }
 
     /// <summary>按 DLsite 搜索/筛选列表页（fsr URL）拉取作品列表，复用社团作品网格展示供用户点选。</summary>
     private async Task RunCatalogSearchAsync(string searchUrl)
     {
+        ResetMakerGrid(null, searchUrl);
+        await LoadMakerPageAsync();
+    }
+
+    /// <summary>
+    /// 新开一个社团 / 目录作品网格（Web runGridSearch）：清空上一格的状态，结果区画「正在获取作品…」；
+    /// 「自动下载」复位为关、「监控社团」先收起，等首页作品回来再按新社团的状态显示。
+    /// </summary>
+    private void ResetMakerGrid(string? makerId, string? catalogUrl)
+    {
         _searchGeneration++;
         _makerGeneration++;
         _results.Clear();
         _makerWorks.Clear();
         _scanQueue.Clear();
-        _makerId = null;
-        _catalogUrl = searchUrl;
+        _makerId = makerId;
+        _catalogUrl = catalogUrl;
+        _makerWatched = false;
+        _makerReady = false;
+        _makerCountText = "";
         _makerPage = 0;
         _makerHasMore = true;
+        _makerLoading = false;   // 旧网格还在途的那一页回来时按代际丢弃，不能挡住新网格的首页
+        _makerRetryAfter = default;
         _fromMaker = false;
+        SetAutoDownload(false);   // 本次网格默认关
+        SearchEmpty.Show(MakerEmpty, new EmptyState(I18n.Tr("正在获取作品…"), Loading: true));
         ShowMakerPage();
-        await LoadMakerPageAsync();
     }
 
-    /// <summary>加载作品列表的下一页（社团或 fsr 搜索；首页显示遮罩，后续页静默追加）。</summary>
+    /// <summary>
+    /// 加载作品列表的下一页（社团或 fsr 搜索）。首页取不到 / 没有作品：结果区换成提示、工具栏按钮收起；
+    /// 后续页取不到：停在已加载的部分，5 秒后可再试（Web pagedObserver 的退避）。
+    /// </summary>
     private async Task LoadMakerPageAsync()
     {
         if ((_makerId == null && _catalogUrl == null) || _makerLoading || !_makerHasMore)
@@ -1171,44 +1254,57 @@ public partial class SearchPage : UserControl
         _makerLoading = true;
         var gen = _makerGeneration;
         var firstPage = _makerPage == 0;
-        if (firstPage)
-            LoadingOverlay.Visibility = Visibility.Visible;
-        (List<DlMakerWork> Works, bool HasMore) page;
-        try
-        {
-            page = _catalogUrl != null
-                ? await DlsiteApi.GetCatalogWorksAsync(_catalogUrl, _makerPage + 1)
-                : await DlsiteApi.GetMakerWorksAsync(_makerId!, _makerPage + 1);
-        }
-        finally
+        // 请求失败回 null，与「这页没作品」分开
+        var page = _catalogUrl != null
+            ? await DlsiteApi.TryGetCatalogWorksAsync(_catalogUrl, _makerPage + 1)
+            : await DlsiteApi.TryGetMakerWorksAsync(_makerId!, _makerPage + 1);
+        if (gen != _makerGeneration)   // 期间发起了新搜索（_makerLoading 已由 ResetMakerGrid 复位），丢弃本次结果
+            return;
+        _makerLoading = false;
+        if (page is null)
         {
             if (firstPage)
-                LoadingOverlay.Visibility = Visibility.Collapsed;
-        }
-        if (gen != _makerGeneration)   // 期间发起了新搜索，丢弃本次结果
-        {
-            _makerLoading = false;
+            {
+                _makerHasMore = false;
+                SearchEmpty.Show(MakerEmpty, new EmptyState(I18n.Tr("加载失败，请重试")));
+            }
+            else
+            {
+                _makerRetryAfter = DateTime.Now + SearchEmpty.PagingRetry;
+                _ = RetryMakerPagingAsync(gen);
+            }
             return;
         }
-        if (page.Works.Count == 0)
+        var (works, hasMore) = page.Value;
+        if (works.Count == 0)
         {
             if (firstPage)
-                InAppDialog.Info(this,
-                    _catalogUrl != null ? I18n.Tr("未找到匹配的作品") : I18n.Tr("未找到该社团的作品"),
-                    I18n.Tr("提示"));
+                SearchEmpty.Show(MakerEmpty, new EmptyState(
+                    _catalogUrl != null ? I18n.Tr("未找到作品") : I18n.Tr("未找到该社团的作品")));
             _makerHasMore = false;
-            _makerLoading = false;
             return;
+        }
+        if (firstPage)
+        {
+            // 首页回来了：「自动下载」「监控社团」这才出现，已监控以监控表为准（Web 取 /api/maker 的 watched）
+            SearchEmpty.Show(MakerEmpty, null);
+            _makerReady = true;
+            _makerWatched = _makerId != null && DlsiteWatchService.IsWatched(_makerId);
+            if (MakerPane.Visibility == Visibility.Visible)
+            {
+                AutoDownloadButton.Visibility = Visibility.Visible;
+                SyncDlsiteWatchButton(true);
+            }
         }
         _makerPage++;
-        _makerHasMore = page.HasMore;
+        _makerHasMore = hasMore;
         // 校验后台：本页作品号在 works 表中的状态。
         // 下载中 → 下载状态角标（实时同步下载页）；已下载/已品悦 → 置灰在库角标；无记录 → 排入 AS 扫描。
-        var states = LookupWorkStates(page.Works.Select(w => w.WorkId));
-        var disliked = Dislikes.Lookup(page.Works.Select(w => w.WorkId));
+        var states = LookupWorkStates(works.Select(w => w.WorkId));
+        var disliked = Dislikes.Lookup(works.Select(w => w.WorkId));
         var added = new List<MakerWorkItem>();
         var hasDownloading = false;
-        foreach (var w in page.Works)
+        foreach (var w in works)
         {
             var state = states.GetValueOrDefault(w.WorkId);
             var inLib = state is "已品悦" or "已下载";
@@ -1216,7 +1312,7 @@ public partial class SearchPage : UserControl
             var isDisliked = disliked.Contains(w.WorkId);
             var item = new MakerWorkItem
             {
-                WorkId = w.WorkId, Title = w.Title, ThumbUrl = w.Thumb,
+                WorkId = w.WorkId, Title = w.Title, ThumbUrl = w.Thumb, TypeText = w.TypeDisplay,
                 InLib = inLib, StateText = inLib ? state ?? "" : "",
                 DownActive = downloading,
                 DownText = downloading ? I18n.Tr("下载中") : "",
@@ -1232,11 +1328,23 @@ public partial class SearchPage : UserControl
             else if (!inLib && !isDisliked)
                 _scanQueue.Enqueue(item);   // 无记录且未被标记不喜欢 → 排入 AS 扫描队列
         }
-        _makerLoading = false;
+        // 计数行「N 个作品」（Web loadMakerPage）：正看着帖子列表时只记下，返回社团网格再恢复
+        _makerCountText = I18n.Format(I18n.Tr("{n} 个作品"), ("n", _makerWorks.Count));
+        if (MakerPane.Visibility == Visibility.Visible)
+            SetCount(_makerCountText);
         _ = LoadMakerThumbnailsAsync(added, gen);
         _ = RunMakerScansAsync(gen);
         if (hasDownloading)
             StartDownSync();
+    }
+
+    /// <summary>翻页失败后隔 5 秒，若仍停在网格底部附近就再取一次（Web pagedObserver 的退避重试）。</summary>
+    private async Task RetryMakerPagingAsync(int generation)
+    {
+        await Task.Delay(SearchEmpty.PagingRetry);
+        if (generation == _makerGeneration && MakerPane.Visibility == Visibility.Visible
+            && SearchEmpty.NearBottom(MakerList))
+            await LoadMakerPageAsync();
     }
 
     /// <summary>启动下载状态同步定时器（已运行则忽略；无活动下载时会自行停止）。</summary>
@@ -1304,6 +1412,9 @@ public partial class SearchPage : UserControl
         var done = statuses.Count(s => s == "1");
         if (statuses.Contains("3"))
             return (I18n.Format(I18n.Tr("下载中 {done}/{total}"), ("done", done), ("total", statuses.Count)), "#60a5fa");
+        // 自动下载的占位行：'5' 正在找下载源、'6' 没找到（同下载页的聚合状态）
+        if (statuses.Contains("5"))
+            return (I18n.Tr("搜索可用下载连接"), "#facc15");
         if (statuses.Contains("0"))
             return (I18n.Format(I18n.Tr("等待下载 {done}/{total}"), ("done", done), ("total", statuses.Count)), "#facc15");
         if (statuses.Contains("4"))
@@ -1317,6 +1428,8 @@ public partial class SearchPage : UserControl
                 return (labels[0], "#f87171");
             return (I18n.Format(I18n.Tr("{n} 个解析失败"), ("n", fails.Count)), "#f87171");
         }
+        if (statuses.Contains("6"))
+            return (I18n.Tr("无可用下载连接"), "#f87171");
         if (DownloadEngine.UnzipProgress.TryGetValue(workId, out var unzip))
         {
             if (unzip.State == "pending")
@@ -1381,18 +1494,8 @@ public partial class SearchPage : UserControl
                 if (generation != _makerGeneration)
                     return;
                 var item = _scanQueue.Dequeue();
-                // 自动下载开启：命中即自动检测网盘并加入下载（内部自行决定 asmr / AS 路径）
-                if (_autoDownload)
-                {
-                    if (item.InLib || item.DownActive || item.Disliked)
-                        continue;   // 无需再处理，直接跳过（不占用 3 秒节流）
-                    await AttemptAutoDownloadAsync(item, generation);
-                    if (generation != _makerGeneration)
-                        return;
-                    if (_scanQueue.Count > 0)
-                        await Task.Delay(3000);
-                    continue;
-                }
+                if (item.InLib || item.DownActive || item.Disliked)
+                    continue;   // 扫描排队期间已入队 / 标了不喜欢：无需再扫（不占用 3 秒节流）
                 // 7 天内已扫出"无结果"的作品直接判为 AS·无（置灰 + 倒计时），不再请求 AS
                 if (AsScanCache.HasFreshEmpty(item.WorkId))
                 {
@@ -1421,6 +1524,9 @@ public partial class SearchPage : UserControl
                     item.AsStatusText = I18n.Format(I18n.Tr("AS · {count} 帖"), ("count", count));
                     item.AsStatusBrush = (Brush)FindResource("GreenBrush");
                     item.AsHasPosts = true;   // 有帖子 → 卡内 [结果列表][自动下载] 可用
+                    // 全局自动下载已开启：命中即用预选的媒体库自动入队（同 Web runMakerScans）
+                    if (_autoDownload)
+                        _ = AutoDownloadAsync(item, _autoDownLib, _autoDownFolder);
                 }
                 else if (count == 0)
                 {
@@ -1484,10 +1590,10 @@ public partial class SearchPage : UserControl
 
     private void MakerList_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        // 下拉接近底部时自动加载下一页
-        if (!_makerHasMore || _makerLoading || e.ExtentHeight <= 0)
+        // 下拉到离底 800 以内时自动加载下一页（同 Web pagedObserver，与其它来源的网格一致）
+        if (!_makerHasMore || _makerLoading || DateTime.Now < _makerRetryAfter)
             return;
-        if (e.VerticalOffset >= e.ExtentHeight - e.ViewportHeight - 300)
+        if (SearchEmpty.NearBottom(e))
             _ = LoadMakerPageAsync();
     }
 
@@ -1505,8 +1611,8 @@ public partial class SearchPage : UserControl
     // ---------- 自动下载（社团/目录作品网格）----------
 
     /// <summary>
-    /// 点击"自动下载"按钮：关闭→直接关；开启→先弹窗选一次媒体库（取消则保持关闭），
-    /// 选定后把网格中已扫描过的候选作品重新排入队列，使开启后立即对全部作品自动下载。
+    /// 点击"自动下载"按钮（Web toggleAutoAll）：关闭→直接关；开启→有媒体库时先弹窗选一次（取消则保持关闭），
+    /// 没有媒体库就落点留空照样开启；随后把已命中 AS 的作品立刻交出去，未扫描的由 AS 扫描命中后自动交出。
     /// </summary>
     private void AutoDownloadToggle_Click(object sender, RoutedEventArgs e)
     {
@@ -1515,19 +1621,20 @@ public partial class SearchPage : UserControl
             SetAutoDownload(false);
             return;
         }
-        if (AppConfig.ReadMediaLibs().Count == 0)
+        _autoDownFolder = _autoDownLib = null;
+        if (AppConfig.ReadMediaLibs().Count > 0)
         {
-            InAppDialog.Warn(this, I18n.Tr("请先在设置中配置媒体库"), I18n.Tr("提示"));
-            return;
+            var dialog = new DownTargetDialog();
+            if (!dialog.Show(this))
+                return;   // 用户取消选择媒体库 → 保持关闭
+            _autoDownFolder = dialog.SelectedFolder;
+            _autoDownLib = dialog.SelectedLib;
         }
-        var dialog = new DownTargetDialog();
-        if (!dialog.Show(this))
-            return;   // 用户取消选择媒体库 → 保持关闭
-        _autoDownFolder = dialog.SelectedFolder;
-        _autoDownLib = dialog.SelectedLib;
         SetAutoDownload(true);
-        RequeueAutoDownloadCandidates();
-        _ = RunMakerScansAsync(_makerGeneration);
+        // 已命中 AS、按钮还可点（尚未入队）的作品：用预选媒体库直接入队（Web autoDownloadAll）
+        foreach (var item in _makerWorks.Where(w => w.AutoEnabled).ToList())
+            _ = AutoDownloadAsync(item, _autoDownLib, _autoDownFolder);
+        _ = RunMakerScansAsync(_makerGeneration);   // 确保 AS 扫描在跑：未扫描的作品命中后会自动下载
         _ = AutoLoadPagesAsync(_makerGeneration);   // 自主翻页：等当前页 AS 扫完再加载下一页
     }
 
@@ -1545,7 +1652,7 @@ public partial class SearchPage : UserControl
         {
             while (_autoDownload && _makerHasMore && generation == _makerGeneration)
             {
-                if (_makerLoading)
+                if (_makerLoading || DateTime.Now < _makerRetryAfter)
                 {
                     await Task.Delay(300);
                     continue;
@@ -1566,189 +1673,41 @@ public partial class SearchPage : UserControl
         }
     }
 
-    /// <summary>切换自动下载开关的内部状态与按钮外观。</summary>
+    /// <summary>切换自动下载开关的内部状态与按钮外观（开 = 强调色填充 + 白字，Web .icon-btn.on）。</summary>
     private void SetAutoDownload(bool on)
     {
         _autoDownload = on;
         AutoDownloadButton.Content = on ? I18n.Tr("自动下载：开") : I18n.Tr("自动下载：关");
-        if (on)
-            AutoDownloadButton.Foreground = (Brush)FindResource("AccentLightBrush");
-        else
-            AutoDownloadButton.ClearValue(Control.ForegroundProperty);
-    }
-
-    /// <summary>把网格中未在库、未下载、未被标不喜欢且不在队列里的作品重新排入 AS 扫描队列。</summary>
-    private void RequeueAutoDownloadCandidates()
-    {
-        foreach (var item in _makerWorks)
-            if (!item.InLib && !item.DownActive && !item.Disliked && !_scanQueue.Contains(item))
-                _scanQueue.Enqueue(item);
+        AutoDownloadButton.ToolTip = I18n.Tr("开启后自动检测网盘并加入下载，无需逐个点击");
+        ApplyToggleState(AutoDownloadButton, on);
     }
 
     /// <summary>
-    /// 对单个网格作品自动下载：SOU 且优先 asmr 且账号已配置 → 走 asmr.one 直链；
-    /// 否则搜 AS 论坛，逐帖抓网盘链接、检测某网盘组全部有效即加入下载。全程受 _makerGeneration 守卫。
+    /// 自动下载一部作品（Web autoDownload）：直接交给 Web /api/autodownload 背后的同一实现
+    /// （<see cref="WebServer.StartAutoDownloadAsync"/>）——以「搜索可用下载连接」占位入队，由服务端串行找源、
+    /// 挑最优网盘，命中转正常下载、全无则置「无可用下载连接」。卡片角标立即转「搜索连接中」，之后随下载列表同步。
+    /// 本地不再做 asmr 检查 / 论坛搜索 / 链接检测。
     /// </summary>
-    private async Task AttemptAutoDownloadAsync(MakerWorkItem item, int generation,
-        string? folder = null, string? lib = null)
+    private async Task AutoDownloadAsync(MakerWorkItem item, string? lib, string? folder)
     {
-        folder ??= _autoDownFolder;
-        lib ??= _autoDownLib;
-        var workId = item.WorkId;
-        item.AsStatusText = I18n.Tr("自动检测…");
-        item.AsStatusBrush = (Brush)FindResource("CaptionBrush");
-
-        DlWork? workData;
-        try { workData = await DlsiteApi.GetWorkDataAsync(workId); }
-        catch (Exception) { workData = null; }
-        if (generation != _makerGeneration)
+        if (!item.AutoEnabled)
             return;
-
-        // SOU 且优先 asmr 且账号已配置：优先走 asmr.one 直链下载
-        var isSou = string.Equals(workData?.WorkType, "SOU", StringComparison.OrdinalIgnoreCase);
-        if (isSou && AppConfig.SouUsesAsmr
-            && !string.IsNullOrEmpty(AppConfig.AsmrUsername) && !string.IsNullOrEmpty(AppConfig.AsmrPassword))
+        item.AutoText = I18n.Tr("入队中…");
+        try
         {
-            var hasAsmr = false;
-            try
-            {
-                var detail = await AsmrApi.GetWorkDetailAsync(AsmrApi.RjToId(workId));
-                hasAsmr = detail is { Files.Count: > 0 };
-            }
-            catch (Exception) { hasAsmr = false; }
-            if (generation != _makerGeneration)
-                return;
-            if (hasAsmr)
-            {
-                var res = await AsmrService.EnqueueByRjAsync(
-                    workId, workData?.WorkName ?? "", folder, lib);
-                if (generation != _makerGeneration)
-                    return;
-                if (res.Ok)
-                    MarkMakerEnqueued(item);
-                else
-                {
-                    item.AsStatusText = I18n.Tr("自动下载失败");
-                    item.AsStatusBrush = (Brush)FindResource("RedBrush");
-                }
-                return;
-            }
-            // asmr.one 无此作品 → 回退 AS 论坛
+            await WebServer.StartAutoDownloadAsync(item.WorkId, lib ?? "", folder ?? "");
         }
-
-        // AS 论坛路径：7 天内已知无结果的作品直接判 AS·无，不再请求
-        if (AsScanCache.HasFreshEmpty(workId))
+        catch (Exception e) when (e is not OutOfMemoryException)
         {
-            MarkAsEmpty(item);
+            Logger.Error(e, $"{item.WorkId} 自动下载入队");
+            item.AutoText = "";   // 没能入队：恢复可点
+            InAppDialog.Warn(this, I18n.Tr("自动下载失败：") + e.Message, I18n.Tr("提示"));
             return;
         }
-        // 请求失败（回 null）与「0 条结果」分开：失败记 -1，不进 7 天无结果缓存
-        List<AsSearchResult>? posts;
-        try { posts = await AnimeSharing.TrySearchWorkAsync(workId); }
-        catch (Exception) { posts = null; }
-        if (posts == null)
-        {
-            AsScanCache.Store(workId, -1);
-            if (generation != _makerGeneration)
-                return;
-            item.AsStatusText = I18n.Tr("AS · 失败");
-            item.AsStatusBrush = (Brush)FindResource("RedBrush");
-            return;
-        }
-        posts = AsDeadPosts.Usable(posts);   // 已确认没链接 / 链接全失效的帖子不再抓、不再测
-        AsScanCache.Store(workId, posts.Count);
-        if (generation != _makerGeneration)
-            return;
-        if (posts.Count == 0)
-        {
-            MarkAsEmpty(item);
-            return;
-        }
-
-        item.AsStatusText = I18n.Tr("自动下载检测…");
-        item.AsStatusBrush = (Brush)FindResource("CaptionBrush");
-        using var client = LinkChecker.MakeClient();
-        foreach (var post in posts)
-        {
-            if (generation != _makerGeneration)
-                return;
-            List<string> urls;
-            try { (urls, _) = await AnimeSharing.GetWorkDownUrlsAsync(post.Url); }
-            catch (Exception) { continue; }
-            if (generation != _makerGeneration)
-                return;
-            if (urls.Count == 0)
-                continue;
-            var checks = new Dictionary<string, bool>();
-
-            // 按域名分组（保持出现顺序），逐组检测：某组全部有效即加入下载
-            var groups = new Dictionary<string, List<string>>();
-            var order = new List<string>();
-            foreach (var url in urls)
-            {
-                var host = HostOf(url);
-                if (!groups.TryGetValue(host, out var list))
-                {
-                    groups[host] = list = [];
-                    order.Add(host);
-                }
-                list.Add(url);
-            }
-            foreach (var host in order)
-            {
-                if (generation != _makerGeneration)
-                    return;
-                var hostUrls = groups[host];
-                var allValid = true;
-                foreach (var u in hostUrls)
-                {
-                    bool ok;
-                    try { ok = checks[u] = await LinkChecker.CheckUrlAsync(u, client); }
-                    catch (Exception) { ok = false; }   // 检测出错不记进 checks：不据此判死帖
-                    if (generation != _makerGeneration)
-                        return;
-                    if (!ok)
-                    {
-                        allValid = false;
-                        break;
-                    }
-                }
-                if (allValid)
-                {
-                    EnqueueAsWork(workId, workData, hostUrls, folder, lib);
-                    MarkMakerEnqueued(item);
-                    return;
-                }
-            }
-            // 每组测到第一条失效即止，故只有各组都是单个文件时才测全了整帖；测全且全失效才记死帖
-            AsDeadPosts.NoteChecks(post.Url, urls, checks);
-        }
-        // 各帖各网盘组均无全部有效 → 无有效下载
-        item.AsStatusText = I18n.Tr("无有效下载");
-        item.AsStatusBrush = (Brush)FindResource("YellowBrush");
-    }
-
-    /// <summary>加入某作品一个网盘组的全部链接到下载队列，写 works 行与目标目录并启动下载引擎（对齐 HostDownload_Click）。</summary>
-    private static void EnqueueAsWork(string workId, DlWork? workData, List<string> urls, string? folder, string? lib)
-    {
-        foreach (var downUrl in urls)
-            Db.Execute(
-                "INSERT OR REPLACE INTO \"download_list\" (\"UUID\", \"work_id\", \"url\", \"status\", \"long\", \"delete\") " +
-                "VALUES (@uuid, @w, @url, '0', '0', '1')",
-                ("@uuid", Guid.NewGuid().ToString()), ("@w", workId), ("@url", downUrl));
-        RecordWorkRow(workId, workData);
-        if (!string.IsNullOrEmpty(folder))
-            DownloadEngine.SetWorkTargetPath(workId, folder, lib);
-        DownloadEngine.Start();
-    }
-
-    /// <summary>把作品卡片切到"待下载"下载状态角标并启动与下载页的每秒状态同步。</summary>
-    private void MarkMakerEnqueued(MakerWorkItem item)
-    {
-        item.AutoText = I18n.Tr("已入队");
-        item.DownText = I18n.Tr("待下载");
+        item.AutoText = I18n.Tr("已入队");   // 保持禁用，避免重复入队
+        item.DownText = I18n.Tr("搜索连接中");
         item.DownBrush = (Brush)FindResource("YellowBrush");
-        item.DownActive = true;
+        item.DownActive = true;   // 已入队、无需 AS 搜索 → 置灰
         StartDownSync();
     }
 
@@ -1764,8 +1723,8 @@ public partial class SearchPage : UserControl
     }
 
     /// <summary>
-    /// 卡内「自动下载」（Web autoDownload 的单卡版）：先选一次媒体库，再走与全局自动下载相同的
-    /// asmr / AS 自动检测入队流程；入队成功后按钮转「已入队」并保持禁用。
+    /// 卡内「自动下载」（Web autoDownload）：先为这部作品选一次媒体库（标题写作品号），再交服务端自动下载；
+    /// 入队成功后按钮转「已入队」并保持禁用。
     /// </summary>
     private async void MakerCardAuto_Click(object sender, RoutedEventArgs e)
     {
@@ -1775,16 +1734,13 @@ public partial class SearchPage : UserControl
         string? folder = null, lib = null;
         if (AppConfig.ReadMediaLibs().Count > 0)
         {
-            var dialog = new DownTargetDialog();
+            var dialog = new DownTargetDialog(label: item.WorkId);
             if (!dialog.Show(this))
                 return;   // 取消选库
             folder = dialog.SelectedFolder;
             lib = dialog.SelectedLib;
         }
-        item.AutoText = I18n.Tr("入队中…");
-        await AttemptAutoDownloadAsync(item, _makerGeneration, folder, lib);
-        if (!item.DownActive)
-            item.AutoText = "";   // 没能入队：恢复可点
+        await AutoDownloadAsync(item, lib, folder);
     }
 
     /// <summary>点击卡片右下角"不喜欢"按钮：切换标记。用 PreviewMouseLeftButtonDown 并吞掉事件，避免冒泡触发 ListBoxItem 选中导航。</summary>
@@ -2109,11 +2065,11 @@ public partial class SearchPage : UserControl
         _checksPaused = true;
         _checkCts.Cancel();
 
-        // 有媒体库配置时弹窗选择下载目标
+        // 有媒体库配置时弹窗选择下载目标（标题写作品号，同 Web combineDownload 的 pickTarget(libs, id)）
         string? targetFolder = null, targetLib = null;
         if (AppConfig.ReadMediaLibs().Count > 0)
         {
-            var dialog = new DownTargetDialog();
+            var dialog = new DownTargetDialog(label: _selectId);
             if (!dialog.Show(this))
                 return;
             targetFolder = dialog.SelectedFolder;
@@ -2212,7 +2168,7 @@ public partial class SearchPage : UserControl
         string? targetFolder = null, targetLib = null;
         if (AppConfig.ReadMediaLibs().Count > 0)
         {
-            var dialog = new DownTargetDialog();
+            var dialog = new DownTargetDialog(label: _selectId);
             if (!dialog.Show(Window.GetWindow(this)))
                 return;
             targetFolder = dialog.SelectedFolder;

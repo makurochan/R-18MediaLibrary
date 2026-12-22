@@ -57,6 +57,7 @@
                                Foreground="{Binding StatusBrush}" Margin="8,0,0,0"
                                VerticalAlignment="Center" />
                     <Button Grid.Column="4" Content="{Binding CopyUrlText}"
+                            Visibility="{Binding CopyVisibility}"
                             Style="{StaticResource MiniButton}" Margin="8,0,0,0"
                             Click="CopyUrl_Click" />
                 </Grid>
@@ -70,16 +71,21 @@
         <!-- 文件夹节点：只画标题行。子节点不再嵌一个 ItemsControl（嵌套的那层不虚拟化，一个大文件夹就是几百行全量生成），
              而是摊平在同一条列表里、排在文件夹行后面，收起时从列表里拿掉（DownloadGroupItem.Reflatten） -->
         <DataTemplate DataType="{x:Type v:DownloadFolderItem}">
-            <!-- 对齐 Web .dfhead：▾ + 文件夹名（粗体）+「N 项」（灰），12.5px -->
-            <StackPanel Orientation="Horizontal" Margin="{Binding Indent}" TextElement.FontSize="12.5">
-                <ToggleButton IsChecked="{Binding IsExpanded}" Style="{StaticResource ExpandToggle}" />
-                <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
-                           Foreground="{StaticResource TextBrush}"
-                           VerticalAlignment="Center" Margin="2,0,0,0" />
-                <TextBlock Text="{Binding ItemCount, StringFormat={}{0} 项}"
-                           Foreground="{StaticResource CaptionBrush}"
-                           VerticalAlignment="Center" Margin="6,0,0,0" />
-            </StackPanel>
+            <!-- 对齐 Web .dfhead：▾ + 文件夹名（粗体）+「N 项」（灰），12.5px；整行可点（透明底才接得到点击），
+                 小三角只作指示、不单独接点击，免得点它时与整行各切一次 -->
+            <Border Background="Transparent" Cursor="Hand" Margin="{Binding Indent}"
+                    MouseLeftButtonUp="Folder_Click">
+                <StackPanel Orientation="Horizontal" TextElement.FontSize="12.5">
+                    <ToggleButton IsChecked="{Binding IsExpanded, Mode=OneWay}" Style="{StaticResource ExpandToggle}"
+                                  IsHitTestVisible="False" />
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
+                               Foreground="{StaticResource TextBrush}"
+                               VerticalAlignment="Center" Margin="2,0,0,0" />
+                    <TextBlock Text="{Binding ItemCount, StringFormat={}{0} 项}"
+                               Foreground="{StaticResource CaptionBrush}"
+                               VerticalAlignment="Center" Margin="6,0,0,0" />
+                </StackPanel>
+            </Border>
         </DataTemplate>
         <!-- 下载源分区标题（一级折叠，对齐 Web .dlshead）：▸ 源名 · 下载中/等待/失败（着色）· 已完成 n/m · 作品数 · 速度；
              默认折叠，点整行展开/收起 -->
@@ -124,9 +130,10 @@
             </Border>
         </DataTemplate>
 
-        <!-- 社团/作者标题（二级，对齐 Web .dlmhead）：缩进 16，▸ 社团名 · 汇总 · 速度；默认折叠，点整行展开/收起 -->
+        <!-- 社团/作者标题（二级，对齐 Web .dlmhead）：缩进 16，底色透明（比分区行轻一级），
+             ▸ 社团名 · 汇总（与分区行同样分色）· 速度；默认折叠，点整行展开/收起 -->
         <DataTemplate DataType="{x:Type v:DownloadMakerItem}">
-            <Border Style="{StaticResource ClickCard}" Background="{StaticResource ButtonBrush}"
+            <Border Style="{StaticResource ClickCard}" Background="Transparent"
                     Padding="12,8" Margin="16,8,0,0" Cursor="Hand"
                     MouseLeftButtonUp="Maker_Click">
                 <Grid>
@@ -140,9 +147,23 @@
                                VerticalAlignment="Center" />
                     <TextBlock Grid.Column="1" Text="{Binding Name}" FontWeight="SemiBold"
                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="2" Text="{Binding SummaryText}" Margin="10,0,0,0"
-                               Foreground="{StaticResource CaptionBrush}" FontSize="13"
-                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <WrapPanel Grid.Column="2" Margin="10,0,0,0" VerticalAlignment="Center"
+                               TextElement.FontSize="13">
+                        <WrapPanel.Resources>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Margin" Value="0,0,12,0" />
+                                <Setter Property="Foreground" Value="{StaticResource CaptionBrush}" />
+                            </Style>
+                        </WrapPanel.Resources>
+                        <TextBlock Text="{Binding DownloadingText}" Visibility="{Binding DownloadingVisibility}"
+                                   Foreground="#60a5fa" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding WaitingText}" Visibility="{Binding WaitingVisibility}"
+                                   Foreground="#facc15" />
+                        <TextBlock Text="{Binding FailedText}" Visibility="{Binding FailedVisibility}"
+                                   Foreground="#f87171" />
+                        <TextBlock Text="{Binding DoneText}" />
+                        <TextBlock Text="{Binding WorksText}" />
+                    </WrapPanel>
                     <TextBlock Grid.Column="3" Text="{Binding SpeedText}"
                                Foreground="{StaticResource CaptionBrush}" FontSize="12.5"
                                TextAlignment="Right" Margin="10,0,0,0" VerticalAlignment="Center" />
@@ -194,8 +215,10 @@
                                 </Style>
                             </ToggleButton.Style>
                         </ToggleButton>
+                        <!-- 点作品名也能展开/收起（同 Web 的 .rj），悬停显示「名称（作品号）」 -->
                         <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontWeight="SemiBold"
-                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding WorkId}"
+                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding NameTip}"
+                                   Background="Transparent" Cursor="Hand" MouseLeftButtonUp="WorkName_Click"
                                    VerticalAlignment="Center" />
                         <!-- Web .dprog：18px 高、圆角 5，百分比居中叠在上面（11px） -->
                         <Grid Grid.Column="2" VerticalAlignment="Center" Margin="10,0,0,0">
@@ -227,12 +250,12 @@
                                     Visibility="{Binding ResumeVisibility}" Click="DownloadOne_Click" />
                             <Button Content="{Binding StopText}" Visibility="{Binding PauseVisibility}"
                                     Click="StopOne_Click" />
-                            <Button Content="{Binding ReparseText}" Visibility="{Binding ActionsVisibility}"
+                            <Button Content="{Binding ReparseText}" Visibility="{Binding ReparseVisibility}"
                                     Click="Reparse_Click" />
-                            <Button Content="{Binding ResearchText}" Visibility="{Binding ActionsVisibility}"
+                            <Button Content="{Binding ResearchText}" Visibility="{Binding ResearchVisibility}"
                                     Click="Research_Click" />
                             <Button Content="{Binding DeleteText}" Style="{StaticResource MiniDangerButton}"
-                                    Click="DeleteOne_Click" />
+                                    Visibility="{Binding DeleteVisibility}" Click="DeleteOne_Click" />
                         </StackPanel>
                     </Grid>
                     <!-- 子树：作品内目录层级（文件夹/文件摊平成一条列表，见 DownloadGroupItem.Reflatten），
@@ -272,11 +295,12 @@
         </Grid.RowDefinitions>
 
         <!-- 顶栏：按钮集合与顺序对齐 Web 下载管理（js/download.js renderDownloadSection）：
-             已下载 · 开始下载 · 全部重新解析 · 清除无可用连接 · 清空列表 · 用量
+             已下载 · 开始下载 · 全部重新解析 · 清除无可用连接 · 清除无效链接 · 清空列表 · 用量 · ?
              （视图切换 → 引擎控制 → 修复 → 清理由轻到重，破坏性最强的清空列表压在最后、红色 + 二次确认）。
              没有「清除已完成」：已入库的作品由 DownloadListActions.ClearFinished 自动移出，到「已下载」里看。
              没有「刷新」：列表本就每秒自动刷新（_refreshTimer），同 Web 的每秒轮询。
-             整条包进 ToolbarCard：与 Web 的 .toolbar 一样是一张常驻页顶的悬浮卡片 -->
+             四个批量按钮在首次刷新前禁用（同 Web：等第一轮 /api/downloads 回来再按 actions 回填）。
+             整条包进 ToolbarCard：与 Web 的 .toolbar 一样是铺满整行、只有下边框的平铺横条，常驻页顶 -->
         <Border Grid.Row="0" Style="{StaticResource ToolbarCard}">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -290,28 +314,27 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <!-- "已下载"为本分区第二视图入口（对齐 Web 下载管理工具栏首位）；搜索已移到独立的"DLsite 搜索"导航 -->
+                <!-- "已下载"为本分区第二视图入口（对齐 Web 下载管理工具栏首位）；搜索在独立的"作品搜索"导航 -->
                 <Button x:Name="ShowDownloadedButton"
                         Click="ShowDownloadedButton_Click" Content="已下载" />
                 <!-- 开始/暂停：始终为蓝色主按钮，只切文案（对齐 Web 的 .icon-btn.primary） -->
                 <Button x:Name="StartButton" Grid.Column="1" Margin="8,0,0,0" MinWidth="100"
                         Style="{StaticResource AccentButton}"
                         Click="StartButton_Click" Content="开始下载" />
-                <Button x:Name="ReparseAllButton" Grid.Column="2" Margin="8,0,0,0"
+                <Button x:Name="ReparseAllButton" Grid.Column="2" Margin="8,0,0,0" IsEnabled="False"
                         Click="ReparseAllButton_Click" Content="全部重新解析" />
-                <Button x:Name="ClearNoLinkButton" Grid.Column="3" Margin="8,0,0,0"
+                <Button x:Name="ClearNoLinkButton" Grid.Column="3" Margin="8,0,0,0" IsEnabled="False"
                         Click="ClearNoLinkButton_Click" Content="清除无可用连接" />
-                <Button x:Name="ClearInvalidButton" Grid.Column="4" Margin="8,0,0,0"
+                <Button x:Name="ClearInvalidButton" Grid.Column="4" Margin="8,0,0,0" IsEnabled="False"
                         Click="ClearInvalidButton_Click" Content="清除无效链接" />
-                <Button x:Name="ClearAllButton" Grid.Column="5" Margin="8,0,0,0"
+                <Button x:Name="ClearAllButton" Grid.Column="5" Margin="8,0,0,0" IsEnabled="False"
                         Style="{StaticResource DangerButton}"
                         Click="ClearAllButton_Click" Content="清空列表" />
                 <!-- debrid-link 使用量卡片（Web .usage-card）：靠右，surface2 底 + 描边 + 圆角 10，
-                     上一行灰字说明、下一条 6px 紫色细条（.bar > i 的 #a78bfa）；点击看各网盘详情 -->
-                <Border Grid.Column="7" MinWidth="220" Background="{StaticResource ButtonBrush}"
+                     上一行灰字说明、下一条 6px 紫色细条（.bar > i 的 #a78bfa）；点击看各网盘详情（ToolTip 由 RetranslateUi 经 I18n 设置） -->
+                <Border x:Name="UsageCard" Grid.Column="7" MinWidth="220" Background="{StaticResource ButtonBrush}"
                         BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="10"
-                        Padding="12,7" Cursor="Hand" MouseLeftButtonUp="Usage_Click"
-                        ToolTip="点击查看各网盘流量详情">
+                        Padding="12,7" Cursor="Hand" MouseLeftButtonUp="Usage_Click">
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock x:Name="UsageLabel" Foreground="{StaticResource CaptionBrush}" FontSize="12.5"
                                    Text="debrid-link 使用量 --" />

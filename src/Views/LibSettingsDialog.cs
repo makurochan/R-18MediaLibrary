@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using R18MediaLibrary.Controls;
 using R18MediaLibrary.Core;
 using R18MediaLibrary.Services;
 
@@ -55,8 +56,10 @@ public sealed class LibSettingsDialog
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
             Padding = new Thickness(20),
-            Width = 640,
-            HorizontalAlignment = HorizontalAlignment.Center,
+            // 同 Web .overlay .card2.pk-wide：宽度撑满、最多 760（窗口窄时留 16 的边）
+            MaxWidth = 760,
+            Margin = new Thickness(16),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Center,
             Child = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 640, Content = _body },
         };
@@ -129,9 +132,12 @@ public sealed class LibSettingsDialog
         };
         _body.Children.Add(Row(I18n.Tr("默认显示"), viewBox));
 
-        // 文件夹：一张卡片一个（编辑 / 移除），末尾同尺寸的虚线「+」卡片添加（同 Web .foldcards）；
-        // 编辑与添加都走系统文件夹选择框（桌面固有）
-        var folders = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, -10, -10) };
+        // 文件夹：一张卡片一个（编辑 / 移除），末尾同尺寸的虚线「+」卡片添加（同 Web .foldcards：
+        // repeat(auto-fill, minmax(200px, 1fr))、gap 10）；编辑与添加都走系统文件夹选择框（桌面固有）
+        var folders = new ResponsiveWrapPanel
+        {
+            MinItemWidth = 200, ItemGap = 10, ItemAspect = 0, ExtraHeight = FolderCardHeight,
+        };
         foreach (var folder in lib.Folders)
             folders.Children.Add(FolderCard(folder));
         folders.Children.Add(AddFolderCard());
@@ -209,9 +215,9 @@ public sealed class LibSettingsDialog
         rm.Click += (_, _) =>
         {
             if (InAppDialog.Confirm(_owner,
-                    I18n.Format(I18n.Tr("从媒体库移除文件夹？\n{folder}\n\n只是不再把它算进这个媒体库，盘上的文件不会删除。"),
-                        ("folder", folder)),
-                    I18n.Tr("移除"), danger: true))
+                    I18n.Format(I18n.Tr("从媒体库「{name}」移除文件夹？\n{folder}\n\n只是不再把它算进这个媒体库，盘上的文件不会删除。"),
+                        ("name", _name), ("folder", folder)),
+                    I18n.Tr("确认"), danger: true, okText: I18n.Tr("移除")))
                 UpdateLib(l => l.Folders.Remove(folder));
         };
         var acts = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
@@ -233,7 +239,6 @@ public sealed class LibSettingsDialog
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(12, 10, 12, 10),
-            Margin = new Thickness(0, 0, 10, 10),
             Height = FolderCardHeight,
             Child = panel,
         };
@@ -255,7 +260,7 @@ public sealed class LibSettingsDialog
         var card = new Grid
         {
             Background = Brushes.Transparent, Cursor = Cursors.Hand,
-            Margin = new Thickness(0, 0, 10, 10), Height = FolderCardHeight,
+            Height = FolderCardHeight,
         };
         card.Children.Add(border);
         card.Children.Add(content);
@@ -314,7 +319,7 @@ public sealed class LibSettingsDialog
     {
         if (!InAppDialog.Confirm(_owner,
                 I18n.Format(I18n.Tr("确定删除媒体库\"{name}\"吗？\n不会删除本地文件，已导入的作品记录保留。"), ("name", _name)),
-                I18n.Tr("删除媒体库"), danger: true))
+                I18n.Tr("确认"), danger: true))
             return;
         var libs = AppConfig.ReadMediaLibs();
         if (libs.RemoveAll(l => l.Name == _name) > 0)

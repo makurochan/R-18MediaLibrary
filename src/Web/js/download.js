@@ -1,4 +1,4 @@
-// download.js —— 下载管理分区：下载列表 + 已下载表格（搜索已拆为独立的「DLsite 搜索」分区，见 search.js）。
+// download.js —— 下载管理分区：下载列表 + 已下载表格（搜索在独立的「作品搜索」分区，见 search.js）。
 // ========== 下载管理（下载列表 / 已下载 两视图就地切换）==========
 let dlExpanded = new Set();
 // 展开着的下载源分区（键 = 分区 key，如 pixiv / ehentai）；默认全部折叠，标题行上看汇总
@@ -196,12 +196,14 @@ function renderDlGroup(g) {
   if (g.pageUrl) { const a = el('a', 'mini', '源站页面'); a.href = g.pageUrl; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = g.pageUrl; act.appendChild(a); }
   if (g.canResume) { const b = el('button', 'mini', '下载'); b.onclick = async () => { await apiPost('/api/resumework', { id: g.id }); loadDownloads(); }; act.appendChild(b); }
   if (g.canPause) { const b = el('button', 'mini', '停止'); b.onclick = async () => { await apiPost('/api/pausework', { id: g.id }); loadDownloads(); }; act.appendChild(b); }
-  if (g.canReparse) {
-    const rp = el('button', 'mini', '重新解析'); rp.onclick = async () => { await apiPost('/api/reparse', { id: g.id }); loadDownloads(); };
-    const rs = el('button', 'mini', '重新搜索'); rs.onclick = async () => { if (await uiConfirm(`将删除 ${g.id} 在下载缓存里的分卷与文件夹并重新搜索（已入库的作品不受影响）。是否继续？`, { danger: true })) { await apiPost('/api/research', { id: g.id }); gotoSearch(g.id); } };
-    act.append(rp, rs);
+  // 重新解析：有解析失败或「无可用下载连接」的作品（与「全部重新解析」同一覆盖范围，服务端 DownloadListActions.ReparseWork）
+  if (g.canReparse) { const rp = el('button', 'mini', '重新解析'); rp.onclick = async () => { await apiPost('/api/reparse', { id: g.id }); loadDownloads(); }; act.appendChild(rp); }
+  // 重新搜索：只给 DLsite 作品（RJ/BJ/VJ），FANBOX / Fantia / E-Hentai / Pixiv / asmr.one 作品没有可去 DLsite 搜的东西
+  if (g.canResearch) {
+    const rs = el('button', 'mini', '重新搜索'); rs.onclick = async () => { if (await uiConfirm(`将删除 ${g.id} 在下载缓存里的分卷与文件夹并重新搜索（已入库的作品不受影响）。是否继续？`, { okText: '重新搜索', danger: true })) { await apiPost('/api/research', { id: g.id }); gotoSearch(g.id); } };
+    act.appendChild(rs);
   }
-  if (g.canDelete) { const b = el('button', 'mini danger', '删除'); b.onclick = async () => { if (await uiConfirm(`将从下载列表删除 ${g.id}。未入库的作品会连同下载缓存一起删除；已入库的作品不受影响。是否继续？`, { danger: true })) { await apiPost('/api/deletework', { id: g.id }); loadDownloads(); } }; act.appendChild(b); }
+  if (g.canDelete) { const b = el('button', 'mini danger', '删除'); b.onclick = async () => { if (await uiConfirm(`将从下载列表删除 ${g.id}。未入库的作品会连同下载缓存一起删除；已入库的作品不受影响。是否继续？`, { okText: '删除', danger: true })) { await apiPost('/api/deletework', { id: g.id }); loadDownloads(); } }; act.appendChild(b); }
   row.appendChild(act);   // 没有按钮也占住按钮列，各行进度条/状态才对得齐
   c.appendChild(row);
   const ch = el('div', 'children' + (open ? ' open' : ''));
@@ -391,7 +393,7 @@ function dledMore() {
     tr.appendChild(el('td', 'hide-sm', w.downTime));
     const actTd = el('td');
     const go = el('button', 'mini', '跳转作品'); go.dataset.act = 'go'; actTd.appendChild(go);
-    // 仅「待入库」（库内值 已下载）可手动标记为下载完成（对齐 WPF 右键菜单）
+    // 仅「待入库」（库内值 已下载）可手动标记为下载完成（桌面端同一动作另有右键菜单入口）
     if (w.state === '已下载') { const mk = el('button', 'mini', '标记为下载完成'); mk.dataset.act = 'mark'; actTd.appendChild(mk); }
     tr.appendChild(actTd);
     frag.appendChild(tr);

@@ -2,15 +2,17 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ctrl="clr-namespace:R18MediaLibrary.Controls">
-    <!-- 「作品搜索」分区里 FANBOX 来源的结果区（对齐 Web 端 src/Web/js/fanbox.js 的两个面板）。
-         工具栏（来源下拉 + 输入框 + 查询 + 返回作家列表）由宿主 SearchPage 统一提供，本控件只管结果。 -->
+    <!-- 「作品搜索」分区里 FANBOX 系来源（Pawchive / FANBOX 官方站 / Fantia）的结果区
+         （对齐 Web 端 src/Web/js/fanbox.js 的三个面板：作家结果 / 作家主页 / 作品详情）。
+         工具栏（返回 · 来源下拉 · 输入框 · 查询 · 详情页的下载）由宿主 SearchPage 统一提供，本控件只管结果。 -->
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 选择操作条：仅作家主页显示。外层 Border 即工具栏卡片（对齐 Web 的 .toolbar） -->
+        <!-- 选择操作条：仅作家主页、且首页作品取到后才显示（Web 在首页返回后才建 .fb-selbar）。
+             外层 Border 即页内工具栏横条（对齐 Web 的 .toolbar） -->
         <Border x:Name="SelectBar" Grid.Row="0" Style="{StaticResource ToolbarCard}" Visibility="Collapsed">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -57,8 +59,17 @@
                     <DataTemplate>
                         <!-- 结构对齐 Web 的 .card.mk：封面占卡片高度 2/3（.cover flex:2），
                              底部 1/3（.mk-foot）放标题 + 常驻操作按钮行。尺寸由网格给，卡片只管拉伸填满。 -->
-                        <Border Style="{StaticResource PickCard}" Padding="0" ClipToBounds="True"
-                                Opacity="{Binding CardOpacity}" ToolTip="{Binding Title}">
+                        <Border Padding="0" ClipToBounds="True" Opacity="{Binding CardOpacity}">
+                            <!-- 置灰的卡片（已下载 / 下载中 / 不可下）悬停不描边（Web .card.dim:hover） -->
+                            <Border.Style>
+                                <Style TargetType="Border" BasedOn="{StaticResource PickCard}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Dimmed}" Value="True">
+                                            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
                             <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="2*" />
@@ -115,7 +126,7 @@
                                                VerticalAlignment="Top" Margin="10,8,10,4" />
 
                                     <!-- 卡内常驻操作按钮行：对齐 Web 的 .mcard-actions（DLsite 作品卡同款）。
-                                         未下载 [选择/已选][下载]，已下载/下载中为禁用的状态按钮，作家卡无按钮。 -->
+                                         未下载 [选择/已选][下载]，已下载/下载中/未赞助为禁用的状态按钮，作家卡无按钮。 -->
                                     <Grid Grid.Row="1" Height="26" Margin="8,4,8,8">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -124,6 +135,7 @@
                                         <Button Style="{StaticResource CardActionButton}"
                                                 Visibility="{Binding SelectVisibility}"
                                                 Background="{Binding PickBackground}"
+                                                BorderBrush="{Binding PickBorder}"
                                                 Foreground="{Binding PickForeground}"
                                                 Content="{Binding PickText}"
                                                 Click="PickButton_Click" />
@@ -137,7 +149,7 @@
                                                 Click="DownloadOne_Click" />
                                         <Button Grid.ColumnSpan="2" Style="{StaticResource CardActionButton}"
                                                 Visibility="{Binding BusyVisibility}" IsEnabled="False"
-                                                Content="{Binding StateText}" />
+                                                Content="{Binding ButtonText}" />
                                     </Grid>
                                 </Grid>
                             </Grid>
@@ -149,7 +161,7 @@
             <!-- 作品详情（对齐 Web 的 fbDetailPane）：封面+字段 → 正文 → 附件/网盘 → 页尾整篇图流。
                  上半结构照搬媒体库详情页（Web .detail > .dtop > .gallery + .fields）；
                  看图不开弹窗：整篇的图竖排铺在页尾，滚动即读（同 Web 的 .fbpages）。
-                 顶部「下载本篇」操作条见上面的 DetailBar（在滚动区之外，常驻页顶）。 -->
+                 「下载」与「返回」都在宿主 SearchPage 的搜索栏上，详情页自己没有操作条。 -->
             <ScrollViewer x:Name="DetailPane" Visibility="Collapsed" ScrollChanged="DetailPane_ScrollChanged"
                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="0,0,8,0">
@@ -225,15 +237,8 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <!-- 加载遮罩 -->
-            <Border x:Name="LoadingOverlay" Background="#96000000" Visibility="Collapsed">
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <ProgressBar IsIndeterminate="True" Width="220" Height="6"
-                                 Foreground="{StaticResource AccentLightBrush}" />
-                    <TextBlock x:Name="LoadingText" Text="正在查询…" Margin="0,12,0,0"
-                               HorizontalAlignment="Center" Foreground="{StaticResource TextBrush}" />
-                </StackPanel>
-            </Border>
+            <!-- 空态 / 加载 / 报错（Web .empty）：画在结果区里，由 SearchEmpty.Show 填内容；空时收起 -->
+            <ContentControl x:Name="EmptyHost" Visibility="Collapsed" />
         </Grid>
     </Grid>
 </UserControl>

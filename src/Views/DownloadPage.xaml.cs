@@ -20,8 +20,19 @@ public class DownloadFileItem : ObservableBase
 {
     public string Uuid { get; init; } = "";
 
-    /// <summary>原始网盘下载链接（点击"复制链接"复制此值）。</summary>
-    public string Url { get; set; } = "";
+    /// <summary>原始网盘下载链接（点击"复制链接"复制此值）；为空时不显示「复制链接」（同 Web 的 f.url 判断）。</summary>
+    private string _url = "";
+    public string Url
+    {
+        get => _url;
+        set
+        {
+            if (Set(ref _url, value))
+                Raise(nameof(CopyVisibility));
+        }
+    }
+
+    public Visibility CopyVisibility => _url.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     private string _fileName = "";
     public string FileName { get => _fileName; set => Set(ref _fileName, value); }
@@ -52,7 +63,21 @@ public class DownloadFileItem : ObservableBase
     private Thickness _indent = new(0, 3, 0, 3);
     public Thickness Indent { get => _indent; set => Set(ref _indent, value); }
 
-    public string CopyUrlText => I18n.Tr("复制链接");
+    /// <summary>「复制链接」按钮文案：点后 1.2 秒内显示「已复制 / 复制失败」（同 Web），之后恢复。</summary>
+    private string? _copyFeedback;
+    public string CopyUrlText => _copyFeedback ?? I18n.Tr("复制链接");
+
+    internal async void ShowCopyFeedback(bool ok)
+    {
+        var text = ok ? I18n.Tr("已复制") : I18n.Tr("复制失败");
+        _copyFeedback = text;
+        Raise(nameof(CopyUrlText));
+        await Task.Delay(1200);
+        if (!ReferenceEquals(_copyFeedback, text))
+            return;   // 期间又点了一次：由那一次负责恢复
+        _copyFeedback = null;
+        Raise(nameof(CopyUrlText));
+    }
 }
 
 /// <summary>
@@ -93,14 +118,11 @@ public class DownloadFolderItem : ObservableBase
 }
 
 /// <summary>
-/// 下载页一级：下载源分区（对齐 Web .dlsec）。各源并行下载（见 DownloadLanes），分区默认折叠，
-/// 标题行显示该源的汇总：下载中/等待/失败的文件数、已完成数、作品数与合计速度。
+/// 分区 / 社团标题行的公共部分（对齐 Web 的 dlSumOf）：▸ · 名称 · 下载中/等待/免费间隔/失败（各自着色，没有就不显示）·
+/// 已完成 n/m · 作品数 · 速度。
 /// </summary>
-public class DownloadSectionItem : ObservableBase
+public abstract class DownloadSummaryItem : ObservableBase
 {
-    public string Key { get; init; } = "";
-    public string Label { get; init; } = "";
-
     private bool _isExpanded;
     public bool IsExpanded
     {
@@ -177,10 +199,20 @@ public class DownloadSectionItem : ObservableBase
 }
 
 /// <summary>
-/// 下载页二级：社团/作者（对齐 Web .dlmhead）。同一下载源分区内按社团真名归并，默认折叠，
+/// 下载页一级：下载源分区（对齐 Web .dlsec）。各源并行下载（见 DownloadLanes），分区默认折叠，
+/// 标题行显示该源的汇总：下载中/等待/失败的文件数、已完成数、作品数与合计速度。
+/// </summary>
+public class DownloadSectionItem : DownloadSummaryItem
+{
+    public string Key { get; init; } = "";
+    public string Label { get; init; } = "";
+}
+
+/// <summary>
+/// 下载页二级：社团/作者（对齐 Web .dlmhead：底色透明、汇总与分区行同样分色）。同一下载源分区内按社团真名归并，默认折叠，
 /// 标题行显示该社团的汇总（下载中/等待/失败/已完成、作品数与合计速度）。
 /// </summary>
-public class DownloadMakerItem : ObservableBase
+public class DownloadMakerItem : DownloadSummaryItem
 {
     /// <summary>分区 + 社团的复合键：展开状态挂在对象上，刷新时按它找回。</summary>
     public string Key { get; init; } = "";
@@ -194,25 +226,6 @@ public class DownloadMakerItem : ObservableBase
     /// <summary>显示名：经社团别名映射后的名字（同媒体库社团卡）。</summary>
     private string _name = "";
     public string Name { get => _name; set => Set(ref _name, value); }
-
-    private bool _isExpanded;
-    public bool IsExpanded
-    {
-        get => _isExpanded;
-        set
-        {
-            if (Set(ref _isExpanded, value))
-                Raise(nameof(Arrow));
-        }
-    }
-
-    public string Arrow => IsExpanded ? "▾" : "▸";
-
-    private string _summaryText = "";
-    public string SummaryText { get => _summaryText; set => Set(ref _summaryText, value); }
-
-    private string _speedText = "";
-    public string SpeedText { get => _speedText; set => Set(ref _speedText, value); }
 }
 
 /// <summary>下载页三级：番号分组（作品卡）。</summary>
@@ -226,12 +239,13 @@ public class DownloadGroupItem : ObservableBase
     /// <summary>所属社团真名（分组键，见 <see cref="DownloadMakerItem.MakerKey"/>）。</summary>
     public string MakerKey { get; set; } = "";
 
-    /// <summary>
-    /// 列表上显示的名称：DLsite 作品直接用番号；fanbox 作品的 work_id 是内部键（fb_+作品号），
-    /// 对用户无意义，改显示"作家 · 标题"。
-    /// </summary>
+    /// <summary>列表上显示的名称：作品名，没有作品名时退回作品号（同 Web 的 g.name || g.id）。</summary>
     public string DisplayName { get => _displayName; set => Set(ref _displayName, value); }
     private string _displayName = "";
+
+    /// <summary>作品名的悬停提示：「名称（作品号）」，没有作品名时只写作品号（同 Web 的 rj.title）。</summary>
+    public string NameTip { get => _nameTip; set => Set(ref _nameTip, value); }
+    private string _nameTip = "";
 
     // 文件明细只在作品卡展开时才有（收起即清空，见 DownloadPage.ApplyFiles / ClearFiles）：
     // 折叠着的作品不再每秒为每个分卷建对象、更新进度
@@ -362,10 +376,16 @@ public class DownloadGroupItem : ObservableBase
     private Brush _statusBrush = Brushes.Gray;
     public Brush StatusBrush { get => _statusBrush; set => Set(ref _statusBrush, value); }
 
-    private Visibility _actionsVisibility = Visibility.Collapsed;
-    public Visibility ActionsVisibility { get => _actionsVisibility; set => Set(ref _actionsVisibility, value); }
+    // 「重新解析」（有解析失败或无可用连接的行）/「重新搜索」（另限 DLsite 作品），同 Web 的 canReparse / canResearch
+    private Visibility _reparseVisibility = Visibility.Collapsed;
+    public Visibility ReparseVisibility { get => _reparseVisibility; set => Set(ref _reparseVisibility, value); }
 
-    // 单独"停止"（有待下载/下载中分卷时显示）/"下载"（有已暂停分卷时显示）/"删除"（始终显示）
+    private Visibility _researchVisibility = Visibility.Collapsed;
+    public Visibility ResearchVisibility { get => _researchVisibility; set => Set(ref _researchVisibility, value); }
+
+    // 单独"停止"（有待下载/下载中分卷时显示）/"下载"（有已暂停分卷时显示）/"删除"（作品号非空时显示，同 Web 的 canDelete）
+    public Visibility DeleteVisibility => WorkId.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
     private Visibility _pauseVisibility = Visibility.Collapsed;
     public Visibility PauseVisibility { get => _pauseVisibility; set => Set(ref _pauseVisibility, value); }
 
@@ -396,7 +416,7 @@ public class DownloadGroupItem : ObservableBase
 /// <summary>下载页（对应 Python 版 download_UI.py）。</summary>
 public partial class DownloadPage : UserControl
 {
-    /// <summary>解析失败的番号点击"重新搜索"时触发，由主窗口切到"DLsite 搜索"分区。</summary>
+    /// <summary>DLsite 作品点击"重新搜索"时触发，由主窗口切到"作品搜索"分区并以该作品号查询。</summary>
     public event Action<string>? ResearchRequested;
 
     /// <summary>点击"已下载"按钮时触发，由主窗口切到已下载视图。</summary>
@@ -457,7 +477,7 @@ public partial class DownloadPage : UserControl
         ClearAllButton.Content = I18n.Tr("清空列表");
         ReparseAllButton.Content = I18n.Tr("全部重新解析");
         ShowDownloadedButton.Content = I18n.Tr("已下载");
-        UsageLabel.ToolTip = UsageBar.ToolTip = I18n.Tr("点击查看各网盘流量详情");
+        UsageCard.ToolTip = I18n.Tr("点击查看各网盘流量详情");
         EmptyLabel.Text = I18n.Tr("下载列表为空");
         _buttonWidths.Clear();   // 按钮文案随语言变，列宽要重量
         UpdateStartButton();
@@ -703,14 +723,15 @@ public partial class DownloadPage : UserControl
     private sealed record SectionView(string Key, string Label, string Downloading, string Waiting,
         string FreeWait, string Failed, string Done, string Works, string Speed);
 
-    private sealed record MakerView(string Key, string SectionKey, string MakerKey, string Name, string Summary, string Speed);
+    private sealed record MakerView(string Key, string SectionKey, string MakerKey, string Name, string Downloading,
+        string Waiting, string Failed, string Done, string Works, string Speed);
 
     private sealed record FileView(string Uuid, string Url, string RelPath, string FileName, int Pct,
         string Speed, string StatusText, string Color, string? ErrorReason);
 
     private sealed record WorkView(string Id, string SectionKey, string MakerKey, string DisplayName,
         string StatusText, string StatusColor, double Pct, string Speed,
-        bool CanReparse, bool CanPause, bool CanResume, bool CanOpen, string PageUrl,
+        bool CanReparse, bool CanResearch, bool CanPause, bool CanResume, bool CanOpen, string PageUrl,
         FileView[]? Files, (int Count, int Hash) Signature);
 
     /// <param name="Makers">只含展开分区下的社团。</param>
@@ -799,16 +820,16 @@ public partial class DownloadPage : UserControl
             {
                 var key = MakerKeyOf(s.Key, m.Key);
                 var mc = m.Counts;
-                var parts = new List<string>();
-                if (mc.Downloading > 0) parts.Add($"{I18n.Tr("下载中")} {mc.Downloading}");
-                if (mc.Waiting > 0) parts.Add($"{I18n.Tr("等待")} {mc.Waiting}");
-                if (mc.Failed > 0) parts.Add($"{I18n.Tr("失败")} {mc.Failed}");
-                parts.Add($"{I18n.Tr("已完成")} {mc.Done}/{mc.Files}");
-                parts.Add(I18n.Format(I18n.Tr("{count} 个作品"), ("count", m.Works.Count.ToString())));
                 var mSpeed = DownloadListSnapshot.SpeedOf(m.ActiveUuids);
+                // 汇总分段着色，与分区行同一套（同 Web 的 dlSumOf；社团行没有免费间隔）
                 makers.Add(new MakerView(key, s.Key, m.Key,
                     m.Key.Length == 0 ? I18n.Tr("未知社团") : MakerAliasService.Display(m.Key),
-                    string.Join("  ·  ", parts), mSpeed > 0 ? FormatSpeed(mSpeed) : ""));
+                    mc.Downloading > 0 ? $"{I18n.Tr("下载中")} {mc.Downloading}" : "",
+                    mc.Waiting > 0 ? $"{I18n.Tr("等待")} {mc.Waiting}" : "",
+                    mc.Failed > 0 ? $"{I18n.Tr("失败")} {mc.Failed}" : "",
+                    $"{I18n.Tr("已完成")} {mc.Done}/{mc.Files}",
+                    I18n.Format(I18n.Tr("{count} 个作品"), ("count", m.Works.Count.ToString())),
+                    mSpeed > 0 ? FormatSpeed(mSpeed) : ""));
                 if (!openMakers.Contains(key))
                     continue;
                 foreach (var w in m.Works)
@@ -840,8 +861,9 @@ public partial class DownloadPage : UserControl
             // 显示作品名（同 Web 的 DisplayNameOf）：没有作品名时才退回番号
             w.Name.Length == 0 ? w.Id : w.Name,
             aggText, aggColor, pct, speed > 0 ? FormatSpeed(speed) : "",
-            // 有分卷解析失败时显示"重新解析/重新搜索"；有下载中/等待分卷可"停止"；有已暂停分卷可"下载"（继续）
-            w.HasFailed && hasId, w.HasActive && hasId, w.HasPaused && hasId,
+            // 有解析失败或无可用连接时显示"重新解析"、DLsite 作品另有"重新搜索"（与 Web 同一判定，见快照）；
+            // 有下载中/等待分卷可"停止"；有已暂停分卷可"下载"（继续）
+            w.CanReparse, w.CanResearch, w.HasActive && hasId, w.HasPaused && hasId,
             // 「跳转作品」只给 works 里已有记录的番号（同 Web 的 canOpen）；「源站页面」同 Web 的 pageUrl
             w.HasRecord, w.PageUrl, files, sig);
     }
@@ -933,7 +955,11 @@ public partial class DownloadPage : UserControl
                 _makers[mv.Key] = maker = new DownloadMakerItem { Key = mv.Key, SectionKey = mv.SectionKey, MakerKey = mv.MakerKey };
             maker.IsExpanded = _openMakers.Contains(mv.Key);
             maker.Name = mv.Name;
-            maker.SummaryText = mv.Summary;
+            maker.DownloadingText = mv.Downloading;
+            maker.WaitingText = mv.Waiting;
+            maker.FailedText = mv.Failed;
+            maker.DoneText = mv.Done;
+            maker.WorksText = mv.Works;
             maker.SpeedText = mv.Speed;
         }
         foreach (var key in _makers.Keys.Where(k => !liveMakerItems.Contains(k)).ToList())
@@ -955,9 +981,11 @@ public partial class DownloadPage : UserControl
             group.Section = wv.SectionKey;
             group.MakerKey = wv.MakerKey;
             group.DisplayName = wv.DisplayName;
+            group.NameTip = wv.DisplayName == wv.Id ? wv.Id : $"{wv.DisplayName}（{wv.Id}）";
             group.StatusText = wv.StatusText;
             group.StatusBrush = BrushOf(wv.StatusColor);
-            group.ActionsVisibility = wv.CanReparse ? Visibility.Visible : Visibility.Collapsed;
+            group.ReparseVisibility = wv.CanReparse ? Visibility.Visible : Visibility.Collapsed;
+            group.ResearchVisibility = wv.CanResearch ? Visibility.Visible : Visibility.Collapsed;
             group.PauseVisibility = wv.CanPause ? Visibility.Visible : Visibility.Collapsed;
             group.ResumeVisibility = wv.CanResume ? Visibility.Visible : Visibility.Collapsed;
             group.OpenVisibility = wv.CanOpen ? Visibility.Visible : Visibility.Collapsed;
@@ -1164,42 +1192,61 @@ public partial class DownloadPage : UserControl
 
     private double ActionsWidthOf(WorkView wv)
     {
-        var w = ButtonWidth(I18n.Tr("删除"));   // 删除始终显示
+        var w = wv.Id.Length > 0 ? ButtonWidth(I18n.Tr("删除")) : 0;   // 删除只给作品号非空的
         if (wv.CanOpen) w += ButtonWidth(I18n.Tr("跳转作品"));
         if (wv.PageUrl.Length > 0) w += ButtonWidth(I18n.Tr("源站页面"));
         if (wv.CanResume) w += ButtonWidth(I18n.Tr("下载"));
         if (wv.CanPause) w += ButtonWidth(I18n.Tr("停止"));
-        if (wv.CanReparse) w += ButtonWidth(I18n.Tr("重新解析")) + ButtonWidth(I18n.Tr("重新搜索"));
+        if (wv.CanReparse) w += ButtonWidth(I18n.Tr("重新解析"));
+        if (wv.CanResearch) w += ButtonWidth(I18n.Tr("重新搜索"));
         return w;
     }
 
     // ---------- 操作 ----------
 
-    /// <summary>重新解析：把该作品解析失败的分卷重新排队（已完成的保留不动）。</summary>
+    /// <summary>
+    /// 重新解析：该作品解析失败的分卷重新排队、「无可用下载连接」占位重新自动解析（已完成的保留不动），
+    /// 并解除手动暂停。与 Web /api/reparse 共用 <see cref="DownloadListActions.ReparseWork"/>。
+    /// </summary>
     private void Reparse_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is not DownloadGroupItem group)
             return;
-        Db.Execute(
-            "UPDATE \"download_list\" SET \"status\" = '0', \"error\" = NULL WHERE \"work_id\" = @w AND \"status\" = '2'",
-            ("@w", group.WorkId));
-        DownloadEngine.StartByUser();
+        DownloadListActions.ReparseWork(group.WorkId);
+        UpdateStartButton();
         RefreshNow();
     }
 
-    /// <summary>复制该分卷的原始网盘下载链接到剪贴板。</summary>
+    /// <summary>点作品名：与 ▸ 一样展开/收起该作品的文件（同 Web 的 rj.onclick）。</summary>
+    private void WorkName_Click(object sender, MouseButtonEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is DownloadGroupItem group)
+            group.IsExpanded = !group.IsExpanded;
+    }
+
+    /// <summary>点文件夹行（整行）：展开/收起该文件夹（同 Web 的 .dfhead 整行可点）。</summary>
+    private void Folder_Click(object sender, MouseButtonEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is DownloadFolderItem folder)
+            folder.IsExpanded = !folder.IsExpanded;
+    }
+
+    /// <summary>复制该分卷的原始网盘下载链接到剪贴板；按钮 1.2 秒内显示「已复制 / 复制失败」（同 Web）。</summary>
     private void CopyUrl_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is not DownloadFileItem file || file.Url.Length == 0)
             return;
+        var ok = true;
         try
         {
             Clipboard.SetText(file.Url);
         }
         catch (Exception ex)
         {
+            ok = false;
             Logger.Error(ex, "复制下载链接");
         }
+        file.ShowCopyFeedback(ok);
     }
 
     /// <summary>把 debrid-link 解析失败错误码翻译为可读说明。</summary>
@@ -1351,7 +1398,7 @@ public partial class DownloadPage : UserControl
         if (!InAppDialog.Confirm(this,
                 I18n.Format(I18n.Tr("将删除 {id} 在下载缓存里的分卷与文件夹并重新搜索（已入库的作品不受影响）。是否继续？"),
                     ("id", group.WorkId)),
-                I18n.Tr("重新搜索"), danger: true))
+                I18n.Tr("确认"), danger: true, okText: I18n.Tr("重新搜索")))
             return;
         DownloadEngine.PurgeWorkDownload(group.WorkId);
         RefreshNow();
@@ -1391,37 +1438,37 @@ public partial class DownloadPage : UserControl
         RefreshNow();
     }
 
-    /// <summary>单独删除该作品：从下载列表移除，并删除 works 表记录。</summary>
+    /// <summary>单独删除该作品：从下载列表移除；未入库的连同 works 记录与下载缓存一起删（已入库的不动）。</summary>
     private void DeleteOne_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is not DownloadGroupItem group)
+        if ((sender as FrameworkElement)?.DataContext is not DownloadGroupItem group || group.WorkId.Length == 0)
             return;
         if (!InAppDialog.Confirm(this,
                 I18n.Format(I18n.Tr("将从下载列表删除 {id}。未入库的作品会连同下载缓存一起删除；已入库的作品不受影响。是否继续？"),
                     ("id", group.WorkId)),
-                I18n.Tr("删除"), danger: true))
+                I18n.Tr("确认"), danger: true, okText: I18n.Tr("删除")))
             return;
         DownloadEngine.DeleteWork(group.WorkId);
         RefreshNow();
     }
 
-    // 三个批量动作都走 DownloadListActions（与 Web 的 /api/clearnolink|clearall|reparseall 同一实现）
+    // 四个批量动作都走 DownloadListActions（与 Web 的 /api/reparseall|clearnolink|clearinvalid|clearall 同一实现），
+    // 确认框的标题 / 确定键文案同 Web（download.js）
     private void ClearNoLinkButton_Click(object sender, RoutedEventArgs e)
     {
         if (!InAppDialog.Confirm(this,
                 I18n.Tr("把所有「无可用下载连接」的作品从下载列表移除？（已入库的作品不受影响）"),
-                I18n.Tr("清除无可用连接"), danger: true))
+                I18n.Tr("确认"), danger: true, okText: I18n.Tr("清除")))
             return;
         DownloadListActions.ClearNoLink();
         RefreshNow();
     }
 
-    // 与 Web 的 /api/clearinvalid 同一实现（DownloadListActions.ClearInvalid）
     private void ClearInvalidButton_Click(object sender, RoutedEventArgs e)
     {
         if (!InAppDialog.Confirm(this,
                 I18n.Tr("把下不完的作品（解析失败、源站无文件、无可用下载连接等）从下载列表移除？已下载的部分文件会一并删除；已入库的作品不受影响。想先重试暂时性失败的，请先点「全部重新解析」。"),
-                I18n.Tr("清除无效链接"), danger: true))
+                I18n.Tr("确认"), danger: true, okText: I18n.Tr("清除")))
             return;
         DownloadListActions.ClearInvalid();
         RefreshNow();
@@ -1433,17 +1480,18 @@ public partial class DownloadPage : UserControl
             return;
         if (!InAppDialog.Confirm(this,
                 I18n.Tr("确定要清空整个下载列表吗？等待中的任务也会被删除。"),
-                I18n.Tr("清空下载列表"), danger: true))
+                I18n.Tr("清空下载列表"), danger: true, okText: I18n.Tr("清空")))
             return;
         DownloadListActions.ClearAll();
         RefreshNow();
     }
 
-    /// <summary>全部重新解析：解析失败分卷重新排队，「无可用下载连接」占位行重新自动解析。</summary>
+    /// <summary>全部重新解析：解析失败分卷重新排队，「无可用下载连接」占位行重新自动解析（同样解除手动暂停）。</summary>
     private void ReparseAllButton_Click(object sender, RoutedEventArgs e)
     {
         ReparseAllButton.IsEnabled = false;   // 请求在途时按住，下一次刷新再按状态回填
         DownloadListActions.ReparseAll();
+        UpdateStartButton();
         RefreshNow();
     }
 }

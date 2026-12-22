@@ -172,7 +172,8 @@ public class AccountPage : UserControl
         {
             if (!InAppDialog.Confirm(this,
                     I18n.Format(I18n.Tr("退出 {site} 账号「{name}」？服务器上该账号的浏览器登录记录也会一并删除。"),
-                        ("site", title), ("name", a.Name)), I18n.Tr("退出登录"), danger: true))
+                        ("site", title), ("name", a.Name)),
+                    I18n.Tr("确认"), danger: true, okText: I18n.Tr("退出登录")))   // 同 Web accounts.js
                 return;
             AccountService.Remove(a.Site, a.UserId);
             Refresh();

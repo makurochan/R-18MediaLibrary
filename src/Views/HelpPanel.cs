@@ -122,7 +122,7 @@ public static class HelpPanel
 
             // 顶栏：? 使用帮助 · 章节 · 语言 · ✕
             var head = new DockPanel { Margin = new Thickness(14, 10, 14, 10) };
-            var closeBtn = new Button { Content = "✕", Margin = new Thickness(8, 0, 0, 0), ToolTip = I18n.Tr("关闭帮助") };
+            var closeBtn = new Button { Content = "✕", Margin = new Thickness(8, 0, 0, 0), ToolTip = I18n.Tr("关闭") };
             closeBtn.Click += (_, _) => _close(false);
             DockPanel.SetDock(closeBtn, Dock.Right);
             DockPanel.SetDock(_langBox, Dock.Right);
@@ -206,7 +206,24 @@ public static class HelpPanel
             _viewer.Document = BuildDocument(_chapters[idx], anchors);
             // 带小节号：等排版完再滚到那一节（同 Web 的 scrollIntoView）
             if (topic != null && topic.Contains('.') && anchors.TryGetValue(topic, out var target))
-                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => ScrollTo(target)));
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                {
+                    ScrollTo(target);
+                    Flash(target);
+                }));
+        }
+
+        /// <summary>定位到的小节标题短暂高亮约 1.6 秒（同 Web help.js 的 .flash：标题变强调色）。</summary>
+        private static void Flash(Block target)
+        {
+            target.Foreground = Res("AccentLightBrush");
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1600) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                target.ClearValue(TextElement.ForegroundProperty);
+            };
+            timer.Start();
         }
 
         /// <summary>

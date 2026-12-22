@@ -47,7 +47,8 @@ function uiModal({ title, message, input, defaultValue, okText = '确定', cance
     if (cancelText) { const c = el('button', 'icon-btn', cancelText); c.onclick = () => done(input ? null : false); btns.appendChild(c); cancelBtn = c; }
     // 第三个选项（如"远程串流 / 在电脑上运行"二选一）：点它 resolve 'alt'
     if (altText) { const a = el('button', 'icon-btn', altText); a.onclick = () => done('alt'); btns.appendChild(a); }
-    const ok = el('button', 'icon-btn primary' + (danger ? ' danger' : ''), okText);
+    // 危险操作的确定键只用 .danger（红字暗红描边、不填底，同 WPF DangerButton），不叠 primary——叠上就成了蓝底红字
+    const ok = el('button', 'icon-btn ' + (danger ? 'danger' : 'primary'), okText);
     ok.onclick = () => done(input ? field.value : true);
     btns.appendChild(ok); box.appendChild(btns);
     // Esc 取消 / Enter 确认（有输入框时 Enter 由输入框处理）。危险操作（删除、清空…）Enter 不确认、焦点落在「取消」上：
@@ -103,7 +104,16 @@ function uiForm({ title, message, fields, okText = '保存' }) {
       box.appendChild(el('label', 'modal-label', f.label));
       // f.options = [{value, label}] 时画下拉框，否则是文本框
       let inp;
-      if (f.options) {
+      if (f.checks) {
+        // f.checks = [{value, label}]：一组复选框，value / 返回值都是逗号分隔的所选 value
+        inp = el('div', 'modal-checks');
+        const picked = new Set(String(f.value || '').split(',').filter(Boolean));
+        f.checks.forEach(o => {
+          const cb = el('input'); cb.type = 'checkbox'; cb.value = String(o.value); cb.checked = picked.has(cb.value);
+          const lb = el('label'); lb.append(cb, ' ' + o.label); inp.appendChild(lb);
+        });
+        Object.defineProperty(inp, 'value', { get: () => [...inp.querySelectorAll('input:checked')].map(c => c.value).join(',') });
+      } else if (f.options) {
         inp = el('select', 'modal-input');
         f.options.forEach(o => { const op = el('option', null, o.label); op.value = String(o.value); inp.appendChild(op); });
         inp.value = String(f.value ?? f.options[0]?.value ?? '');
@@ -156,7 +166,7 @@ const fileUrl = (id, rel) => `/api/file?id=${enc(id)}&path=${enc(rel)}`;
 const thumbUrl = (id, rel) => `${fileUrl(id, rel)}&thumb=1`;
 
 let section = 'medialib';
-let stack = [];            // 卡片区导航栈
+let stack = [];            // 卡片区导航栈（当前分区的；切走时存进 _secState，非卡片分区为空）
 let curItems = [];         // 卡片区原始数据（本地搜索过滤）
 let makerSort = 0, workSort = 0;
 let pollTimer = null, usageTimer = null;
@@ -233,8 +243,8 @@ function buildTabs() {
   box.appendChild(el('div', 'brand', 'R18媒体库'));
   SECTIONS.forEach(s => {
     const b = el('div', 'navitem' + (s.key === section ? ' active' : ''));
-    b.appendChild(el('span', null, s.label));
-    b.onclick = () => selectSection(s.key);
+    b.append(el('span', 'ni', s.icon), el('span', null, s.label));   // 图标 + 文字，图标与 WPF MainWindow 左导航一致
+    b.onclick = () => navTo(s.key);   // 点导航 = 回到该分区离开时的样子（不是从头进）
     box.appendChild(b);
   });
   if (currentUser) {
@@ -343,9 +353,70 @@ if (!_stickyRO) new MutationObserver(scheduleStickyBars).observe(document.body,
 
 function stopTimers() { if (pollTimer) clearInterval(pollTimer); if (usageTimer) clearInterval(usageTimer); pollTimer = usageTimer = null; }
 
+// 有目标地进入分区：从分区根视图起步（卡片区回到根、下载管理回到下载列表、作品搜索整页重建）。
+// 跨分区跳转（gotoWork / gotoSearch / fbGotoArtist / pxGotoFavorites / dlGotoMaker …）、登录、按地址栏恢复都走这里，
+// 会覆盖目标分区原先保留的状态；点左侧导航走 navTo（恢复离开时的样子）。
+// noRender：卡片区只建基线、不画根视图（调用方紧接着自己 pushView / 换 stack 再画）
 function selectSection(key, noRender) {
-  section = key; renderGen++; stopTimers(); hideVideo(); closeAudio(); closeDrawer();   // renderGen++：作废卡片区还在路上的渲染
+  leaveSection();
+  dropSectionState(key);
   if (key === 'download') dlView = 'download';   // 进入分区先归位到下载列表视图，再写基线历史（encodeHash 依赖 dlView）
+  const s = enterSection(key);
+  if (s.root) { makerSort = 0; workSort = 0; stack = [{ view: s.root, ctx: {} }]; }
+  // 反映到地址栏；切换分区重置历史基线（不累积层级），但 URL 可见当前分区
+  history.replaceState({ nav: true, depth: s.root ? 1 : 0 }, '', encodeHash());
+  if (s.root) { if (!noRender) render(); }
+  else if (key === 'search') renderSearchArea();
+  else if (key === 'download') renderDownloadArea();
+  else if (key === 'watch') renderWatchPage();
+  else if (key === 'accounts') renderAccountsPage();
+  else if (key === 'settings') renderSettings();
+}
+
+// ---------- 切换分区时保留各分区的状态（对齐 WPF：页面常驻，切走再切回停在原处）----------
+// 点左侧导航（navTo）回到该分区离开时的样子；再点当前分区什么也不做。各分区保留什么：
+//   卡片区（媒体库 / 标签 / 社团 / 形式 / 收藏）：各自的导航栈（含每层的滚动位置与已展开的卡片数）、搜索词、排序，回来按栈顶重画；
+//   作品搜索：整页 DOM 原样挪进 #sectionStash 藏着（结果网格、详情、各来源的层级与后台扫描都不断），回来再挪回 #content；
+//   下载管理 / 作品监控 / 账号访问 / 系统设置：状态本就在各自模块的全局变量里（dlView、展开的分区、watchTab…），回来重画一遍。
+// 每个分区都补回离开时的滚动位置。有目标的跳转（selectSection）则丢掉目标分区保留的状态、从头进。
+const _secState = {};   // 分区 key → 离开时保存的状态
+function saveSectionState() {
+  const s = SECTIONS.find(x => x.key === section);
+  if (!s) return;
+  const st = { scroll: window.scrollY, title: $('title').textContent, count: $('count').textContent };
+  if (s.root) {
+    if (!stack.length) return;   // 还没画过（启动 / 登录前）：没有可保留的
+    const top = stack[stack.length - 1];
+    top.scroll = window.scrollY; top.loaded = _cardLoaded;   // 同 pushView：回来先补足卡片数再恢复滚动位置
+    Object.assign(st, { stack, kw: $('search').value, makerSort, workSort });
+  } else if (section === 'search') {
+    if (!$('srcSel')) return;   // 搜索页还没搭起来
+    const box = el('div'), host = $('content');
+    while (host.firstChild) box.appendChild(host.firstChild);
+    $('sectionStash').appendChild(box);   // 仍在文档里：在途的请求照样按 id 找到自己的面板，画完留着
+    st.nodes = box;
+    // 分批懒加载的观察器全局只有一个（FANBOX 作家列表也用它）：带走，免得卡片区的下一个网格把它断开，回来翻不动
+    st.cardIO = _cardIO; _cardIO = null;
+  }
+  _secState[section] = st;
+}
+function dropSectionState(key) {
+  const st = _secState[key];
+  if (st && st.nodes) st.nodes.remove();
+  if (st && st.cardIO) st.cardIO.disconnect();
+  delete _secState[key];
+}
+// 离开当前分区：存下状态，再停掉只属于它的东西（在途的卡片区渲染、下载轮询、视频 / 音频、未触发的搜索防抖）
+function leaveSection() {
+  saveSectionState();
+  renderGen++; stopTimers(); hideVideo(); closeAudio(); closeDrawer();   // renderGen++：作废卡片区还在路上的渲染
+  if (typeof searchTimer !== 'undefined') clearTimeout(searchTimer);   // boot.js 的卡片区搜索防抖：别跑到别的分区里触发
+  searchGen++;   // 作废在途的作用域搜索（library.js）
+  stack = [];    // 已存进 _secState；非卡片分区不带着上一个卡片区的栈
+}
+// 顶栏 / 内容区复位到「刚进入 key 分区」的样子，返回该分区的 SECTIONS 项
+function enterSection(key) {
+  section = key;
   const s = SECTIONS.find(x => x.key === key);
   buildTabs();
   $('search').hidden = !s.root;
@@ -359,27 +430,99 @@ function selectSection(key, noRender) {
   $('search').value = '';
   $('detailActions').hidden = true; $('detailActions').innerHTML = '';   // 清除上一分区遗留的详情操作按钮
   $('topbar').classList.remove('detail-mode');
-  if (s.root) { makerSort = 0; workSort = 0; stack = [{ view: s.root, ctx: {} }]; }
-  // 反映到地址栏；切换分区重置历史基线（不累积层级），但 URL 可见当前分区
-  history.replaceState({ nav: true, depth: s.root ? 1 : 0 }, '', encodeHash());
-  if (s.root) { if (!noRender) render(); }
-  else if (key === 'search') renderSearchArea();
-  else if (key === 'download') renderDownloadArea();
-  else if (key === 'watch') renderWatchPage();
-  else if (key === 'accounts') renderAccountsPage();
-  else if (key === 'settings') renderSettings();
+  return s;
+}
+// 左侧导航：切到 key 分区并恢复离开时的样子；没来过（或已被有目标的跳转覆盖）就从头进
+function navTo(key) {
+  closeDrawer();
+  if (key === section) return;   // 再点当前分区：什么也不做（同 WPF）
+  const saved = _secState[key];
+  if (!saved) { selectSection(key); return; }
+  leaveSection();
+  delete _secState[key];   // 状态交还给页面本身，下次离开时再存
+  const s = enterSection(key);
+  if (s.root) {
+    stack = saved.stack; makerSort = saved.makerSort; workSort = saved.workSort;
+    $('search').value = saved.kw || '';   // 搜索词也带回来：render 见作用域视图里有词会直接重跑搜索
+    rebuildCardHistory();
+    const top = stack[stack.length - 1];
+    _restoreLoaded = top.loaded || 0;   // 懒加载网格先补足之前展开的卡片数，滚动位置才够得着
+    const done = render(), gen = renderGen;
+    done.then(() => { _restoreLoaded = 0; if (gen === renderGen) window.scrollTo(0, top.scroll || 0); });
+    return;
+  }
+  if (key === 'search') {
+    const host = $('content');
+    while (saved.nodes.firstChild) host.appendChild(saved.nodes.firstChild);
+    saved.nodes.remove();
+    if (_cardIO) _cardIO.disconnect();   // 上一分区网格的（DOM 已清掉）
+    _cardIO = saved.cardIO || null;
+    $('title').textContent = saved.title; $('count').textContent = saved.count;
+    syncSearchSourceOptions();
+    history.replaceState({ nav: true, depth: 0 }, '', encodeSearchHash());
+  } else if (key === 'download') {
+    // 停在「已下载」时补一层历史：返回手势回下载列表（同 navDl），不直接离开页面
+    history.replaceState({ nav: true, depth: 0 }, '', '#/download');
+    if (dlView === 'downloaded') history.pushState({ nav: true, dl: 'downloaded' }, '', encodeDlHash());
+    renderDownloadArea();
+  } else {
+    history.replaceState({ nav: true, depth: 0 }, '', encodeHash());
+    if (key === 'watch') renderWatchPage();
+    else if (key === 'accounts') renderAccountsPage();
+    else if (key === 'settings') renderSettings();
+  }
+  restoreScrollSoon(saved.scroll, key);
+}
+// 卡片区按当前 stack 重建历史：基线一项 + 每深一级一项，「← 返回」与返回手势才有历史可退，
+// 不至于在恢复出来的深层页面上一按返回就离开了网页（切分区回来、按地址栏深链接打开都用它）
+function rebuildCardHistory() {
+  history.replaceState({ nav: true, depth: 1 }, '', encodeHash(stack.slice(0, 1)));
+  for (let i = 2; i <= stack.length; i++) history.pushState({ nav: true, depth: i }, '', encodeHash(stack.slice(0, i)));
+}
+// 作品搜索整页藏着的这段时间里账号可能增删了：来源下拉与现有账号对不上就重建，
+// 选着的账号没了退回同类第一项（setSearchSource 会清掉那套面板），其余结果照旧保留
+function syncSearchSourceOptions() {
+  const sel = $('srcSel'); if (!sel) return;
+  const list = searchSources();
+  const same = sel.options.length === list.length &&
+    list.every((x, i) => sel.options[i].value === x.key && sel.options[i].textContent === x.label);
+  if (same) return;
+  sel.innerHTML = '';
+  list.forEach(x => { const o = el('option', null, x.label); o.value = x.key; sel.appendChild(o); });
+  const key = fallbackSource(searchSrc);
+  sel.value = key;
+  if (key !== searchSrc) setSearchSource(key);
+}
+// 异步画出来的页面（下载列表、监控卡、设置项…）：内容还不够高时隔一会儿再滚（最多等 2 秒）；
+// 期间用户自己滚动 / 点按 / 按键、或已切到别的分区就作罢，不跟人抢滚动条
+function restoreScrollSoon(y, key) {
+  if (!y) return;
+  let quit = false;
+  const stop = () => { quit = true; };
+  const evs = ['wheel', 'touchstart', 'mousedown', 'keydown'];
+  evs.forEach(t => window.addEventListener(t, stop, { passive: true }));
+  const until = Date.now() + 2000;
+  const tick = () => {
+    if (!quit && section === key) {
+      window.scrollTo(0, y);
+      if (Math.abs(window.scrollY - y) > 1 && Date.now() < until) { setTimeout(tick, 100); return; }
+    }
+    evs.forEach(t => window.removeEventListener(t, stop));
+  };
+  requestAnimationFrame(tick);
 }
 
 // ---------- URL 路由（可见地址栏路由，非隐藏）----------
 // 地址栏哈希反映当前分区 + 卡片区导航路径，可分享/刷新恢复。
 // 内存 stack 仍是渲染与滚动恢复的主数据源；哈希仅作 URL 呈现与新开页面时的恢复。
-function encodeHash() {
+// stk：卡片区要编码的导航栈，缺省当前栈（rebuildCardHistory 逐层传前缀）
+function encodeHash(stk = stack) {
   const s = SECTIONS.find(x => x.key === section);
   if (section === 'search') return encodeSearchHash();       // 作品搜索把来源与查询词编进地址栏
   if (section === 'download') return encodeDlHash();         // 下载管理有两视图，走独立编码
   if (section === 'watch') return watchTab === 'fanbox' ? '#/watch' : '#/watch/' + watchTab;   // 作品监控的二级导航
   if (!s || !s.root) return '#/' + section;             // 其它叶子分区（账号访问 / 设置）
-  const segs = stack.slice(1).map(e => {
+  const segs = stk.slice(1).map(e => {
     const ctx = { ...e.ctx }; delete ctx.nodes; delete ctx.open; delete ctx.pick; delete ctx.i2vWatch;   // nodes 文件树缓存过大、open 详情折叠态是运行时状态，均不入 URL
     const c = Object.keys(ctx).length ? '~' + encodeURIComponent(JSON.stringify(ctx)) : '';
     return e.view + c;
@@ -460,7 +603,9 @@ function gotoWork(id) {
   pushView('detail', { id });
 }
 function pushView(view, ctx) {
-  if (stack.length) { const cur = stack[stack.length - 1]; cur.scroll = window.scrollY; cur.loaded = _cardLoaded; }
+  if (stack.length) { const cur = stack[stack.length - 1]; cur.scroll = window.scrollY; cur.loaded = _cardLoaded; cur.kw = $('search').value; }
+  // 从详情页的字段链接进筛选 / 标签作品列表：清掉隐藏着的旧搜索词，否则它会把新列表过滤掉（同桌面端）；返回时由 popView 带回
+  if (view === 'filter' || view === 'genreworks') $('search').value = '';
   stack.push({ view, ctx: ctx || {} });
   history.pushState({ nav: true, depth: stack.length }, '', encodeHash());
   render();
@@ -469,8 +614,10 @@ async function popView() {
   if (stack.length <= 1) return false;
   stack.pop();
   const top = stack[stack.length - 1];
+  if (top.kw !== undefined) $('search').value = top.kw;   // 带回这一层离开时的搜索词
   _restoreLoaded = top.loaded || 0;   // 让懒加载网格先补足之前展开的卡片数，再恢复滚动位置
   await render();
+  _restoreLoaded = 0;   // 这一层没有懒加载网格（如没有文件的详情）时别留给下一个网格
   window.scrollTo(0, top.scroll || 0);   // 返回上一级后恢复之前的浏览位置
   return true;
 }
@@ -497,11 +644,15 @@ async function render() {
   $('libToggle').hidden = true;
   $('detailActions').hidden = true; $('detailActions').innerHTML = '';   // 顶栏操作按钮仅作品详情页使用
   $('topbar').classList.remove('detail-mode');   // 详情页专属排布，离开即复原
-  $('search').hidden = (st.view === 'detail' || st.view === 'files');   // 作品详情/查看作品页不显示搜索框
+  $('search').hidden = (st.view === 'detail' || st.view === 'files');   // 作品详情 / 子文件夹页不显示搜索框
   $('content').innerHTML = '';
   $('count').textContent = '';
+  const kw = $('search').value.trim();
   try {
-    if (st.view === 'libs') await renderLibs();
+    // 作用域搜索的视图（媒体库根 / 库内 / 标签·形式社团页）框里还有词：重跑搜索而不是画回原视图——
+    // 从搜索结果进详情再返回、切分区再回来，都要回到搜索结果（以前画回原视图，原视图又被这个词本地过滤，结果全丢）
+    if (kw && SCOPED_SEARCH_VIEWS.includes(st.view)) await renderScopedSearch(st, kw);
+    else if (st.view === 'libs') await renderLibs();
     else if (st.view === 'libview') await renderLibView(st.ctx);
     else if (st.view === 'genres') await renderGenres();
     else if (st.view === 'types') await renderTypes();
@@ -530,7 +681,8 @@ function drawGroups(items, mapFn, unit, add) {
   lastMap = mapFn; lastUnit = unit; lastAdd = add || null;
   const items2 = filtered();
   const works = items.reduce((s, i) => s + (i.works || i.count || 0), 0);
-  $('count').textContent = $('search').value.trim() ? `共 ${items.length} ${unit}，匹配 ${items2.length} 个` : `共 ${items.length} ${unit}，${works} 个作品`;
+  // unit 为空 = 不显示计数行（媒体库首页）
+  $('count').textContent = !unit ? '' : $('search').value.trim() ? `共 ${items.length} ${unit}，匹配 ${items2.length} 个` : `共 ${items.length} ${unit}，${works} 个作品`;
   const host = $('content');
   if (_cardIO) { _cardIO.disconnect(); _cardIO = null; }
   host.innerHTML = '';

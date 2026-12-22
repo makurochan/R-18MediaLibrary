@@ -166,6 +166,17 @@ function watchCard(o) {
     row.title = '轮询间隔';
     card.appendChild(row);
 
+    // 筛选条件一行（只 DLsite 有）：「筛选」按钮 + 条件摘要
+    if (o.filterRow) {
+      const fr = el('div', 'wr');
+      const fb = el('button', 'mini', '筛选');
+      fb.onclick = o.filterRow.onEdit;
+      const ft = el('span', 'wm', o.filterRow.text);
+      ft.title = '只自动下载符合条件的新作品：' + o.filterRow.text;
+      fr.append(fb, ft);
+      card.appendChild(fr);
+    }
+
     const res = el('div', 'wm', '上次结果：' + (w.lastResult || '—'));
     res.title = res.textContent;
     card.appendChild(res);
@@ -336,13 +347,26 @@ async function dlWatchRefresh(body) {
   addInput.placeholder = '社团号（RG…）、社团链接，或 DLsite 列表页链接';
   const addBackfill = el('input'); addBackfill.type = 'checkbox';
   const addLabel = el('label', 'ro', ''); addLabel.append(addBackfill, ' 连现有作品一起下载');
+  // 添加前就能定筛选：选了「连现有作品一起下载」时首轮也按它筛
+  let addFilter = null;
+  const addFilterBtn = el('button', 'icon-btn', '筛选：不限');
+  addFilterBtn.title = '只自动下载符合条件的作品（作品形式 / 标题关键词 / 标签）';
+  addFilterBtn.onclick = async () => {
+    const f = await dlFilterDialog(d.types, addFilter);
+    if (!f) return;
+    addFilter = dlFilterEmpty(f) ? null : f;
+    addFilterBtn.textContent = addFilter ? '筛选：已设' : '筛选：不限';
+    addFilterBtn.classList.toggle('on', !!addFilter);
+  };
   const addBtn = el('button', 'icon-btn primary', '+ 添加监控');
   addBtn.onclick = async () => {
     const input = addInput.value.trim();
     if (!input) return;
     addBtn.disabled = true;
     let r;
-    try { r = await apiPost('/api/dlsite/watch/add', { input, backfill: addBackfill.checked }); }
+    const req = { input, backfill: addBackfill.checked };
+    if (addFilter) req.filter = addFilter;
+    try { r = await apiPost('/api/dlsite/watch/add', req); }
     finally { addBtn.disabled = false; }
     if (!r.ok) { await uiAlert(r.message || '添加失败'); return; }
     addInput.value = '';
@@ -350,7 +374,7 @@ async function dlWatchRefresh(body) {
     dlWatchRefresh(body);
   };
   addInput.onkeydown = e => { if (e.key === 'Enter') addBtn.click(); };
-  addBar.append(addInput, addLabel, addBtn);
+  addBar.append(addInput, addFilterBtn, addLabel, addBtn);
   body.appendChild(addBar);
 
   const status = el('div', 'note'); status.id = 'dlWatchStatus';
@@ -362,12 +386,36 @@ async function dlWatchRefresh(body) {
     return;
   }
   const grid = el('div', 'wgrid');
-  d.watches.forEach(w => grid.appendChild(dlWatchCard(w, body)));
+  d.watches.forEach(w => grid.appendChild(dlWatchCard(w, body, d.types)));
   body.appendChild(grid);
   if (d.busy) pollDlWatch(body);
 }
 
-function dlWatchCard(w, body) {
+// 筛选条件对话框：作品形式多选 + 标题 / 标签的包含与排除关键词。确定返回 filter 对象，取消返回 null
+async function dlFilterDialog(types, cur) {
+  cur = cur || {};
+  const words = a => (a || []).join(' ');
+  const r = await uiForm({
+    title: 'DLsite 监控筛选',
+    message: '只自动下载符合全部条件的作品，留空的一项不限。多个关键词用空格或逗号分隔，命中任意一个即算；标签按 DLsite 作品页上的日文标签匹配。',
+    fields: [
+      { key: 'types', label: '作品形式（都不勾 = 不限）', checks: (types || []).map(t => ({ value: t.code, label: t.name })), value: (cur.types || []).join(',') },
+      { key: 'titleAny', label: '标题包含（任一）', value: words(cur.titleAny), placeholder: '例：耳かき 催眠' },
+      { key: 'titleNone', label: '标题排除', value: words(cur.titleNone), placeholder: '例：体験版 総集編' },
+      { key: 'genreAny', label: '标签包含（任一）', value: words(cur.genreAny), placeholder: '例：癒し バイノーラル/ダミヘ' },
+      { key: 'genreNone', label: '排除标签', value: words(cur.genreNone), placeholder: '例：寝取られ 男性受け' },
+    ],
+  });
+  if (!r) return null;
+  const split = s => String(s || '').split(/[\s,，、]+/).filter(Boolean);
+  return { types: split(r.types), titleAny: split(r.titleAny), titleNone: split(r.titleNone), genreAny: split(r.genreAny), genreNone: split(r.genreNone) };
+}
+
+function dlFilterEmpty(f) {
+  return !f || ['types', 'titleAny', 'titleNone', 'genreAny', 'genreNone'].every(k => !(f[k] || []).length);
+}
+
+function dlWatchCard(w, body, types) {
   const now = el('button', 'mini', '立即检查');
   now.onclick = async () => { await apiPost('/api/dlsite/watch/check', { id: w.id }); pollDlWatch(body); };
   const toggle = el('button', 'mini', w.enabled ? '暂停' : '启用');
@@ -389,6 +437,17 @@ function dlWatchCard(w, body) {
     name: w.name, on: w.enabled, state: w.enabled ? '监控中' : '已暂停',
     w: ww, unit: '件', actions: [now, toggle, open, del],
     onInterval: async v => { await apiPost('/api/dlsite/watch/update', { id: w.id, interval: v }); dlWatchRefresh(body); },
+    filterRow: {
+      text: w.filterText || '不限',
+      // 改条件后之前被筛掉的作品会按新条件重判一次
+      onEdit: async () => {
+        const f = await dlFilterDialog(types, w.filter);
+        if (!f) return;
+        await apiPost('/api/dlsite/watch/update', { id: w.id, filter: f });
+        dlWatchRefresh(body);
+        pollDlWatch(body);
+      },
+    },
   });
 }
 

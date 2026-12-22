@@ -46,9 +46,9 @@ public class PixivCardItem : ObservableBase
     public string Id { get; init; } = "";
     public string Title { get; init; } = "";
     public string ThumbUrl { get; init; } = "";
-    /// <summary>左上角小标：形式 + 分级/AI（卡上只有左右两格，右边留给张数）。</summary>
+    /// <summary>右上角小标：形式 + 分级/AI 合成一格（Web .badge.type）。</summary>
     public string TagText { get; init; } = "";
-    /// <summary>右上角小标：张数（单图不显示）。</summary>
+    /// <summary>左上角小标：张数，单图不显示（Web .badge.rj）。</summary>
     public string MetaText { get; init; } = "";
     /// <summary>本地状态（已品悦 / 下载中 / 已下载），空表示站上作品尚未下载过。</summary>
     public string State { get; init; } = "";
@@ -69,6 +69,9 @@ public class PixivCardItem : ObservableBase
     /// <summary>已入库/下载中的降亮，与 Web 的 .card.dim 等价。</summary>
     public double CardOpacity => Selectable ? 1.0 : 0.5;   // Web .card.dim
 
+    /// <summary>置灰：降亮且悬停不描边（Web .card.dim:hover）。</summary>
+    public bool Dimmed => !Selectable;
+
     private bool _isPicked;
     public bool IsPicked
     {
@@ -79,9 +82,15 @@ public class PixivCardItem : ObservableBase
                 return;
             Raise(nameof(PickText));
             Raise(nameof(PickBackground));
+            Raise(nameof(PickBorder));
             Raise(nameof(PickForeground));
         }
     }
+
+    /// <summary>已选时描边也转强调色（.primary 的底与描边同色），未选是普通描边。</summary>
+    public Brush PickBorder => IsPicked
+        ? Application.Current?.TryFindResource("AccentBrush") as Brush ?? Brushes.DodgerBlue
+        : Application.Current?.TryFindResource("BorderBrush") as Brush ?? Brushes.DimGray;
 
     /// <summary>选择按钮文案：未选「选择」，已选「已选」（对齐 Web 的 .mcard-actions 按钮）。</summary>
     public string PickText => IsPicked ? I18n.Tr("已选") : I18n.Tr("选择");
@@ -105,8 +114,9 @@ public class PixivCardItem : ObservableBase
 /// 与 FANBOX / E-Hentai 一样只做搜索与下载，不含媒体库浏览——下好的作品落在磁盘的媒体库目录里。
 ///
 /// 交互与样式以 Web 端 src/Web/js/pixiv.js 为基准：卡内按钮选择、下拉到底自动翻页、
-/// 已下载/下载中的置灰且不可选、点卡片本体进详情看内容、详情的整篇图流竖排在页尾懒加载。
-/// 工具栏（来源下拉 + 输入框 + 查询 + 下载 + 返回）由宿主 <see cref="SearchPage"/> 提供，
+/// 已下载/下载中的置灰且不可选、点卡片本体进详情看内容、详情的整篇图流竖排在页尾懒加载；
+/// 空态 / 加载 / 报错画在结果区（<see cref="SearchEmpty"/>）。
+/// 工具栏（返回 · 来源下拉 · 输入框 · 查询 · 详情页的下载）由宿主 <see cref="SearchPage"/> 提供，
 /// 详情页自己不另起操作条（同 FANBOX）。
 /// 层级（_level）：results（作品网格）/ detail（单件作品内容）——搜索直接出作品，没有中间层。
 /// </summary>
@@ -124,8 +134,14 @@ public partial class PixivSearchView : UserControl
     private int _page;
     private bool _hasMore;
     private bool _loadingMore;
+    private DateTime _retryAfter;   // 翻页失败后的退避：这之前不再请求（Web pagedObserver 的 5 秒）
+    private bool _enqueuing;        // 同一时刻只入队一批（Web once('pxEnqueue')）
+
+    // 两层各自的空态 / 加载 / 报错（null = 正常显示内容），同 Web 两个 pane 各自保留内容
+    private EmptyState? _resultsEmpty;
+    private EmptyState? _detailEmpty;
     private bool _anonymous;        // 未登录：站点会把 R-18 从结果里滤掉，计数行要说明
-    // 用哪个 pixiv 账号访问（pixiv 用户号；"" = 匿名）：来源下拉里每个账号一项「pixiv（账号名）」，宿主经 SetAccount 设定。
+    // 用哪个 pixiv 账号访问（pixiv 用户号；"" = 匿名）：来源下拉里每个账号一项「Pixiv（账号名）」，宿主经 SetAccount 设定。
     // 下面每个访问站点的 async 方法开头都把它设进 SiteAccounts 的上下文
     private string _account = "";
     private bool _fav;   // 本轮是收藏列表：输入框留空直接查询 = 列出该账号的收藏（翻页沿用）
@@ -141,9 +157,11 @@ public partial class PixivSearchView : UserControl
     private const double DetailLookahead = 1.0;    // 视口上下各预取一屏
     private PixivArtwork? _detailArtwork;
     private string _detailState = "";
+    private bool _detailReady;  // 详情已取到并渲染（之前不亮搜索栏上的「下载」，同 E-Hentai）
+    private bool _detailBusy;   // 搜索栏上的「下载」正在入队（显示「入队中…」）
     private int _detailGen;     // 详情请求代际：与 _generation 分开，看详情不该作废网格的分页
 
-    /// <summary>结果计数/提示文案变化（宿主显示在搜索框下方）。</summary>
+    /// <summary>计数行文案变化（宿主显示在搜索栏下方；只放计数，空态与报错画在结果区）。</summary>
     public event Action<string>? StatusChanged;
 
     /// <summary>
@@ -152,7 +170,7 @@ public partial class PixivSearchView : UserControl
     /// </summary>
     public event Action<string>? QueryRequested;
 
-    /// <summary>「返回」按钮是否应该显示。</summary>
+    /// <summary>搜索栏上的「返回」按钮是否应该显示。</summary>
     public event Action<bool>? BackAvailabilityChanged;
 
     /// <summary>详情页「下载」按钮的文案/可用性变化（宿主的工具栏按钮据此同步）。</summary>
@@ -164,19 +182,19 @@ public partial class PixivSearchView : UserControl
     /// <summary>返回按钮文案（本来源只有详情一层可返回）。</summary>
     public string BackLabel => I18n.Tr("返回");
 
-    /// <summary>详情页才显示「下载」按钮（对齐 Web 的 pxUpdateToolbarBtns）。</summary>
-    public bool CanDownloadDetail => _level == "detail" && _detailArtwork != null;
+    /// <summary>详情页、且详情取到之后才显示「下载」（对齐 Web 的 pxUpdateToolbarBtns 要等 pxDetail）。</summary>
+    public bool CanDownloadDetail => _level == "detail" && _detailReady && _detailArtwork != null;
 
-    /// <summary>「下载」按钮文案：已入库/下载中时显示状态。</summary>
-    public string DetailDownloadLabel => _detailState switch
+    /// <summary>「下载」按钮文案：已入库/下载中时显示状态；入队途中「入队中…」。</summary>
+    public string DetailDownloadLabel => _detailBusy ? I18n.Tr("入队中…") : _detailState switch
     {
         "已品悦" => I18n.Tr("已下载"),
-        { Length: > 0 } state => state,
+        { Length: > 0 } state => I18n.Tr(state),
         _ => I18n.Tr("下载"),
     };
 
-    /// <summary>已入库或已在队列中就不能再下。</summary>
-    public bool DetailDownloadEnabled => _detailState.Length == 0;
+    /// <summary>已入库或已在队列中就不能再下；入队途中不能再点。</summary>
+    public bool DetailDownloadEnabled => !_detailBusy && _detailState.Length == 0;
 
     /// <summary>宿主的返回按钮：从详情回到作品网格。</summary>
     public void GoBack()
@@ -190,8 +208,8 @@ public partial class PixivSearchView : UserControl
     /// <summary>宿主工具栏的「下载」：入队当前详情这一件。</summary>
     public void DownloadDetail()
     {
-        if (_detailArtwork is { } a && _detailState.Length == 0)
-            _ = EnqueueAsync([a.Id]);
+        if (_detailArtwork is { } a && DetailDownloadEnabled)
+            _ = EnqueueAsync([a.Id], null, fromDetail: true);
     }
 
     public PixivSearchView()
@@ -207,15 +225,15 @@ public partial class PixivSearchView : UserControl
     {
         SelectAllButton.Content = I18n.Tr("全选");
         SelectNoneButton.Content = I18n.Tr("清空");
-        DownloadSelectedButton.Content = I18n.Tr("下载选中");
+        if (!_enqueuing)
+            DownloadSelectedButton.Content = I18n.Tr("下载选中");
         DetailBodyHeader.Text = I18n.Tr("说明");
-        LoadingText.Text = I18n.Tr("正在查询…");
         UpdateSelectInfo();
     }
 
-    /// <summary>输入框的占位提示（宿主切到本来源时取用）。</summary>
+    /// <summary>输入框的占位提示（宿主切到本来源时取用，同 Web 的 SEARCH_SOURCES.pixiv.placeholder）。</summary>
     public static string InputHint =>
-        I18n.Tr("关键字 / 标签，或粘贴 Pixiv 作品链接 / 作品号；留空直接查询 = 我的收藏");
+        I18n.Tr("关键字 / 标签，或 Pixiv 作品链接 / 作品号；留空直接查询 = 我的收藏");
 
     /// <summary>当前结果计数/提示文案；宿主切回本来源时用它恢复计数行。</summary>
     public string CurrentStatus { get; private set; } = "";
@@ -229,9 +247,7 @@ public partial class PixivSearchView : UserControl
     private void ShowLevel(string level)
     {
         _level = level;
-        SelectBar.Visibility = level == "results" ? Visibility.Visible : Visibility.Collapsed;
-        CardList.Visibility = level == "results" ? Visibility.Visible : Visibility.Collapsed;
-        DetailPane.Visibility = level == "detail" ? Visibility.Visible : Visibility.Collapsed;
+        ApplyPane();
         if (level != "detail")
         {
             // 离开详情就别再为看不见的图发请求
@@ -240,6 +256,20 @@ public partial class PixivSearchView : UserControl
         }
         BackAvailabilityChanged?.Invoke(CanGoBack);
         DetailDownloadChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// 按当前层级摆结果区：该层有空态 / 加载 / 报错就只画它（Web 的 .empty 占满那个 pane），否则显示内容。
+    /// 选择条只在作品网格有结果时才出现（空结果、出错、切账号后收起）。
+    /// </summary>
+    private void ApplyPane()
+    {
+        var empty = _level == "results" ? _resultsEmpty : _detailEmpty;
+        SelectBar.Visibility = _level == "results" && _resultsEmpty is null && _cards.Count > 0
+            ? Visibility.Visible : Visibility.Collapsed;
+        CardList.Visibility = _level == "results" ? Visibility.Visible : Visibility.Collapsed;
+        DetailPane.Visibility = _level == "detail" && empty is null ? Visibility.Visible : Visibility.Collapsed;
+        SearchEmpty.Show(EmptyHost, empty);
     }
 
     // ---------- 搜索 ----------
@@ -256,7 +286,8 @@ public partial class PixivSearchView : UserControl
         ++_detailGen;
         _cards.Clear();
         _artworks.Clear();
-        LoadingOverlay.Visibility = Visibility.Collapsed;
+        _resultsEmpty = _detailEmpty = null;
+        _detailReady = false;
         ShowLevel("results");
         UpdateSelectInfo();
         SetStatus("");
@@ -279,14 +310,14 @@ public partial class PixivSearchView : UserControl
         _page = 1;
         _hasMore = false;
         _loadingMore = false;
+        _retryAfter = default;
         _anonymous = !PixivApi.HasCookie;
         _cards.Clear();
         _artworks.Clear();
+        _resultsEmpty = new EmptyState(_fav ? I18n.Tr("正在读取收藏…") : I18n.Tr("正在搜索作品…"), Loading: true);
         ShowLevel("results");
         UpdateSelectInfo();
         SetStatus("");
-        LoadingText.Text = _fav ? I18n.Tr("正在读取收藏…") : I18n.Tr("正在搜索作品…");
-        LoadingOverlay.Visibility = Visibility.Visible;
 
         PixivSearchResult result;
         try
@@ -305,36 +336,40 @@ public partial class PixivSearchView : UserControl
                 result = await PixivApi.QueryAsync(raw, 1);
             }
         }
-        finally
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException)
         {
-            if (generation == _generation)
-                LoadingOverlay.Visibility = Visibility.Collapsed;
+            result = new PixivSearchResult { Error = I18n.Tr("加载失败，请重试") };
         }
         if (generation != _generation)
             return;
 
+        // 空结果与出错都画在结果区（Web .empty），计数行留空、选择条不出现
         if (result.Error is { Length: > 0 } searchError)
         {
-            SetStatus(searchError);
+            _resultsEmpty = new EmptyState(searchError);
+            ApplyPane();
             return;
         }
         if (result.Items.Count == 0)
         {
-            SetStatus(_fav ? I18n.Tr("这个账号还没有收藏作品")
+            _resultsEmpty = new EmptyState(_fav ? I18n.Tr("这个账号还没有收藏作品")
                 : PixivApi.ParseUserInput(raw) != null ? I18n.Tr("这个作者没有可见的作品")
                 : _anonymous ? I18n.Tr("没有匹配的作品（未登录，R-18 作品不会出现在结果里）")
                 : I18n.Tr("没有匹配的作品"));
+            ApplyPane();
             return;
         }
+        _resultsEmpty = null;
         _page = result.Page;
         _hasMore = result.HasMore;
         _heading = result.Heading;
         AppendArtworks(result.Items);
+        ApplyPane();
         SetStatus(CountText());
         _ = LoadThumbnailsAsync(generation);
     }
 
-    /// <summary>取下一页并追加到网格。</summary>
+    /// <summary>取下一页并追加到网格；取不到就停在已加载的部分，5 秒后可再试（Web pagedObserver 的退避）。</summary>
     private async Task LoadMoreAsync(int generation)
     {
         SiteAccounts.Use(AccountService.Pixiv, _account);
@@ -343,10 +378,24 @@ public partial class PixivSearchView : UserControl
         _loadingMore = true;
         try
         {
-            var result = await PixivApi.QueryAsync(_fav ? "" : _keyword, _page + 1);
+            PixivSearchResult result;
+            try
+            {
+                result = await PixivApi.QueryAsync(_fav ? "" : _keyword, _page + 1);
+            }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException)
+            {
+                result = new PixivSearchResult { Error = e.Message };
+            }
             if (generation != _generation)
                 return;
-            if (result.Error is { Length: > 0 } || result.Items.Count == 0)
+            if (result.Error is { Length: > 0 })
+            {
+                _retryAfter = DateTime.Now + SearchEmpty.PagingRetry;
+                _ = RetryPagingAsync(generation);
+                return;
+            }
+            if (result.Items.Count == 0)
             {
                 _hasMore = false;
                 SetStatus(CountText());
@@ -397,19 +446,27 @@ public partial class PixivSearchView : UserControl
         return extra.Count > 0 ? $"{type} · {string.Join(" · ", extra)}" : type;
     }
 
-    /// <summary>网格的计数行文案（加载完与从详情返回时共用同一处）。</summary>
-    private string CountText() =>
+    /// <summary>网格的计数行文案（加载完与从详情返回时共用同一处；没有作品时留空，同 Web pxUpdateCount）。</summary>
+    private string CountText() => _cards.Count == 0 ? "" :
         (_heading.Length > 0 ? _heading + "　" : "") +
         I18n.Format(I18n.Tr("已加载 {n} 件"), ("n", _cards.Count)) +
         (_hasMore ? I18n.Tr("（下拉加载更多）") : "") +
         (_anonymous ? I18n.Tr("　未登录：结果中不含 R-18") : "");
 
-    /// <summary>滚动到接近底部时自动加载下一页（与 FANBOX / E-Hentai 网格同一交互）。</summary>
+    /// <summary>翻页失败后隔 5 秒，若仍停在底部附近就再取一次（Web pagedObserver 的退避重试）。</summary>
+    private async Task RetryPagingAsync(int generation)
+    {
+        await Task.Delay(SearchEmpty.PagingRetry);
+        if (generation == _generation && _level == "results" && SearchEmpty.NearBottom(CardList))
+            await LoadMoreAsync(generation);
+    }
+
+    /// <summary>滚动到离底 800 以内时自动加载下一页（同 Web pagedObserver，与其它来源的网格一致）。</summary>
     private void CardList_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        if (_level != "results" || !_hasMore || _loadingMore)
+        if (_level != "results" || !_hasMore || _loadingMore || DateTime.Now < _retryAfter)
             return;
-        if (e.ExtentHeight > 0 && e.VerticalOffset + e.ViewportHeight >= e.ExtentHeight - 2)
+        if (SearchEmpty.NearBottom(e))
             _ = LoadMoreAsync(_generation);
     }
 
@@ -433,8 +490,11 @@ public partial class PixivSearchView : UserControl
         SiteAccounts.Use(AccountService.Pixiv, _account);
         var generation = ++_detailGen;
         _detailState = card.State;
-        _detailArtwork = _artworks.FirstOrDefault(a => a.Id == card.Id);
+        _detailReady = false;
+        _detailBusy = false;
+        _detailEmpty = new EmptyState(I18n.Tr("正在获取作品内容…"), Loading: true);
         ShowLevel("detail");
+        _detailArtwork = null;
         SetStatus("");   // 标题就在详情里，顶上不再重复一遍
 
         // 先清空上一件的内容，免得新旧混显
@@ -449,25 +509,37 @@ public partial class PixivSearchView : UserControl
         DetailBody.Visibility = Visibility.Collapsed;
         DetailPagesHeader.Visibility = Visibility.Collapsed;
         DetailPane.ScrollToTop();
-        LoadingText.Text = I18n.Tr("正在获取作品内容…");
-        LoadingOverlay.Visibility = Visibility.Visible;
 
-        // 搜索结果里的条目没有说明/收藏数，详情要另取一次；取不到就用列表里那份
-        var (detail, error) = await PixivApi.GetArtworkAsync(card.Id);
-        var artwork = detail ?? _detailArtwork;
-        var pages = artwork is null ? [] : await PixivApi.GetPagesAsync(card.Id);
+        // 搜索结果里的条目没有说明/收藏数，详情要另取一次。取不到就报错（画在结果区），
+        // 不再退回列表里那份让人照样下载（同 Web：d.error 只画提示，「下载」不出现）
+        PixivArtwork? artwork;
+        string? error;
+        List<PixivPageImage> pages = [];
+        try
+        {
+            (artwork, error) = await PixivApi.GetArtworkAsync(card.Id);
+            if (artwork is not null)
+                pages = await PixivApi.GetPagesAsync(card.Id);
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException)
+        {
+            artwork = null;
+            error = I18n.Tr("加载失败，请重试");
+        }
         if (generation != _detailGen || _level != "detail")
             return;
-        LoadingOverlay.Visibility = Visibility.Collapsed;
         if (artwork is null)
         {
-            DetailNoImage.Text = error ?? I18n.Tr("获取作品信息失败");
-            DetailNoImage.Visibility = Visibility.Visible;
+            _detailEmpty = new EmptyState(error ?? I18n.Tr("获取作品信息失败"));
+            ApplyPane();
             return;
         }
+        _detailEmpty = null;
         _detailArtwork = artwork;
-        DetailDownloadChanged?.Invoke();
         RenderDetail(artwork, pages, card.ThumbUrl);
+        ApplyPane();
+        _detailReady = true;
+        DetailDownloadChanged?.Invoke();
         StartDetailImages(generation);
     }
 
@@ -495,7 +567,7 @@ public partial class PixivSearchView : UserControl
             foreach (var tag in a.Tags)
             {
                 var block = LinkBlock(tag, tag, I18n.Tr("搜索这个标签"));
-                block.Margin = new Thickness(0, 0, 10, 2);
+                block.Margin = new Thickness(0, 0, 8, 4);   // Web .tag：右 8 下 4
                 tags.Children.Add(block);
             }
             AddDetailField(I18n.Tr("标签"), tags);
@@ -722,12 +794,12 @@ public partial class PixivSearchView : UserControl
         UpdateSelectInfo();
     }
 
-    /// <summary>卡内「下载」：只入队这一件。</summary>
+    /// <summary>卡内「下载」：只入队这一件（入队途中这颗按钮显示「入队中…」）。</summary>
     private void DownloadOne_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
         if ((sender as FrameworkElement)?.DataContext is PixivCardItem card)
-            _ = EnqueueAsync([card.Id]);
+            _ = EnqueueAsync([card.Id], sender as Button);
     }
 
     private void SelectAll_Click(object sender, RoutedEventArgs e) => SetAllPicked(true);
@@ -750,78 +822,101 @@ public partial class PixivSearchView : UserControl
 
     /// <summary>操作条「下载选中」：批量入队当前选中的作品。</summary>
     private void DownloadSelected_Click(object sender, RoutedEventArgs e) =>
-        _ = EnqueueAsync(_cards.Where(c => c.Selectable && c.IsPicked).Select(c => c.Id).ToList());
+        _ = EnqueueAsync(_cards.Where(c => c.Selectable && c.IsPicked).Select(c => c.Id).ToList(),
+            DownloadSelectedButton);
 
     /// <summary>
-    /// 选媒体库 → 入队 → 提示 → 把入队成功的作品就地转为"下载中"（对齐 Web：无需重新搜索）。
-    /// 入队要逐件现取元数据与图片清单，故进度提示报到第几件。
+    /// 选媒体库 → 入队 → 提示 → 把入队成功的作品就地转为"下载中"（对齐 Web pxEnqueue：无需重新搜索）。
+    /// 入队要逐件现取元数据与图片清单，期间被点的那颗按钮显示「入队中…」并禁用
+    /// （button 为 null 时是搜索栏上的详情「下载」，经 fromDetail 由宿主重画），不再用整块遮罩。
     /// 只递作品号：元数据由 <see cref="PixivService.EnqueueByIdsAsync"/> 统一现取，
     /// 免得从网格入队的作品比从详情页入队的少一截信息（列表接口不给说明文与收藏数）。
     /// </summary>
-    private async Task EnqueueAsync(IReadOnlyList<string> ids)
+    private async Task EnqueueAsync(IReadOnlyList<string> ids, Button? button, bool fromDetail = false)
     {
         // 入队时记下账号（download_list.account），收尾补取动图帧延迟时要用
         SiteAccounts.Use(AccountService.Pixiv, _account);
         var wanted = ids.ToHashSet();
-        if (wanted.Count == 0)
+        if (wanted.Count == 0 || _enqueuing)
             return;
-
-        // 有媒体库配置时先选下载目标（与其它来源的入队流程一致）
-        string? targetFolder = null, targetLib = null;
-        if (AppConfig.ReadMediaLibs().Count > 0)
+        _enqueuing = true;
+        try
         {
-            var dialog = new DownTargetDialog();
-            if (!dialog.Show(Window.GetWindow(this)))
-                return;
-            targetFolder = dialog.SelectedFolder;
-            targetLib = dialog.SelectedLib;
-        }
-
-        DownloadSelectedButton.IsEnabled = false;
-        LoadingText.Text = I18n.Tr("正在加入下载队列…");
-        LoadingOverlay.Visibility = Visibility.Visible;
-
-        var result = await PixivService.EnqueueByIdsAsync(
-            ids, targetFolder, targetLib,
-            (index, total, title) => Dispatcher.Invoke(() =>
-                LoadingText.Text = I18n.Format(
-                    I18n.Tr("正在抓取图片清单 {i}/{n}：{title}"),
-                    ("i", index), ("n", total), ("title", title))));
-        LoadingOverlay.Visibility = Visibility.Collapsed;
-        LoadingText.Text = I18n.Tr("正在查询…");
-
-        if (!result.Ok)
-        {
-            InAppDialog.Warn(this, result.Error ?? I18n.Tr("加入下载失败"), I18n.Tr("提示"));
-            UpdateSelectInfo();
-            return;
-        }
-
-        for (var i = 0; i < _cards.Count; i++)
-        {
-            if (!wanted.Contains(_cards[i].Id))
-                continue;
-            _cards[i] = new PixivCardItem
+            // 有媒体库配置时先选下载目标（标题同 Web pickTarget(libs, 'Pixiv')）
+            string? targetFolder = null, targetLib = null;
+            if (AppConfig.ReadMediaLibs().Count > 0)
             {
-                Id = _cards[i].Id, Title = _cards[i].Title, ThumbUrl = _cards[i].ThumbUrl,
-                TagText = _cards[i].TagText, MetaText = _cards[i].MetaText,
-                State = "下载中", Selectable = false, Thumb = _cards[i].Thumb,
-            };
-        }
-        // 正停在被入队作品的详情页时，工具栏「下载」同步转为禁用的状态按钮
-        if (_level == "detail" && _detailArtwork is { } da && wanted.Contains(da.Id))
-        {
-            _detailState = "下载中";
+                var dialog = new DownTargetDialog(label: "Pixiv");
+                if (!dialog.Show(Window.GetWindow(this)))
+                    return;
+                targetFolder = dialog.SelectedFolder;
+                targetLib = dialog.SelectedLib;
+            }
+
+            var original = button?.Content;
+            if (button != null)
+            {
+                button.IsEnabled = false;
+                button.Content = I18n.Tr("入队中…");
+            }
+            if (fromDetail)
+            {
+                _detailBusy = true;
+                DetailDownloadChanged?.Invoke();
+            }
+
+            PixivEnqueueResult result;
+            try
+            {
+                result = await PixivService.EnqueueByIdsAsync(ids, targetFolder, targetLib);
+            }
+            finally
+            {
+                if (button != null)
+                {
+                    button.Content = original;
+                    button.IsEnabled = true;
+                }
+                _detailBusy = false;
+            }
+
+            if (!result.Ok)
+            {
+                UpdateSelectInfo();
+                DetailDownloadChanged?.Invoke();
+                InAppDialog.Warn(this, result.Error ?? I18n.Tr("加入下载失败"), I18n.Tr("提示"));
+                return;
+            }
+
+            for (var i = 0; i < _cards.Count; i++)
+            {
+                var old = _cards[i];
+                if (!wanted.Contains(old.Id))
+                    continue;
+                _cards[i] = new PixivCardItem
+                {
+                    Id = old.Id, Title = old.Title, ThumbUrl = old.ThumbUrl,
+                    TagText = old.TagText, MetaText = old.MetaText,
+                    State = "下载中", Selectable = false, Thumb = old.Thumb,
+                };
+            }
+            // 正停在被入队作品的详情页时，工具栏「下载」同步转为禁用的状态按钮
+            if (_level == "detail" && _detailArtwork is { } da && wanted.Contains(da.Id))
+                _detailState = "下载中";
             DetailDownloadChanged?.Invoke();
+            UpdateSelectInfo();
+            InAppDialog.Info(this,
+                I18n.Format(I18n.Tr("已加入下载：{artworks} 件作品 / {files} 个文件"),
+                    ("artworks", result.ArtworkCount), ("files", result.FileCount)) +
+                (result.Skipped > 0
+                    ? I18n.Format(I18n.Tr("，跳过 {n} 件"), ("n", result.Skipped))
+                    : ""),
+                I18n.Tr("提示"));
         }
-        UpdateSelectInfo();
-        InAppDialog.Info(this,
-            I18n.Format(I18n.Tr("已加入下载：{artworks} 件作品 / {files} 个文件"),
-                ("artworks", result.ArtworkCount), ("files", result.FileCount)) +
-            (result.Skipped > 0
-                ? I18n.Format(I18n.Tr("，跳过 {n} 件"), ("n", result.Skipped))
-                : ""),
-            I18n.Tr("提示"));
+        finally
+        {
+            _enqueuing = false;
+        }
     }
 
     // ---------- 站上缩略图 ----------

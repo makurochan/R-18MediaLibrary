@@ -6,8 +6,9 @@ using R18MediaLibrary.Core;
 namespace R18MediaLibrary.Services;
 
 /// <summary>
-/// 下载列表工具栏的批量动作（清除无可用连接 / 清空列表 / 全部重新解析）、已完成作品的自动移出与按钮可用性判定。
-/// 桌面端 <see cref="Views.DownloadPage"/> 与 Web 的 /api/clearnolink|clearall|reparseall 共用这一份，
+/// 下载列表的批量动作（全部重新解析 / 清除无可用连接 / 清除无效链接 / 清空列表）与作品行的「重新解析」、
+/// 已完成作品的自动移出与按钮可用性判定。桌面端 <see cref="Views.DownloadPage"/> 与 Web 的
+/// /api/reparseall|clearnolink|clearinvalid|clearall|reparse 共用这一份，
 /// 两端按钮按同一规则灰显、点下去做同一件事（UI 以 Web 为基准，见 CLAUDE.md「UI 对齐基准」）。
 /// </summary>
 public static class DownloadListActions
@@ -180,12 +181,38 @@ public static class DownloadListActions
     /// <summary>
     /// 全部重新解析：解析失败的分卷重新排队（经 debrid-link 再解析），
     /// 「无可用下载连接」占位行清掉 7 天空结果缓存后重新交给 AS 自动解析，最后启动下载。
+    /// 这是用户点的按钮：与作品行的「重新解析」一样解除手动暂停（<see cref="DownloadEngine.StartByUser"/>）。
     /// </summary>
     public static void ReparseAll()
     {
         using var _snap = DownloadListSnapshot.InvalidateOnExit();
         Db.Execute("UPDATE \"download_list\" SET \"status\" = '0', \"error\" = NULL WHERE \"status\" = '2'");
-        var rows = Db.Select("SELECT \"UUID\", \"work_id\" FROM \"download_list\" WHERE \"status\" = '6'");
+        RequeueNoLink(Db.Select("SELECT \"UUID\", \"work_id\" FROM \"download_list\" WHERE \"status\" = '6'"));
+        // 上次退出时还没轮到解析的占位行（'5'）也一并重新排队（已在排队的不会重复）
+        WebServer.ResumePendingAutoResolve();
+        DownloadEngine.StartByUser();
+    }
+
+    /// <summary>
+    /// 作品行的「重新解析」：覆盖范围与 <see cref="ReparseAll"/> 相同，只限这一个作品——
+    /// 解析失败（'2'）的分卷重新排队，「无可用下载连接」（'6'）占位清掉空结果缓存后重新自动解析；
+    /// 同样解除手动暂停（<see cref="DownloadEngine.StartByUser"/>）。两端作品行共用。
+    /// </summary>
+    public static void ReparseWork(string workId)
+    {
+        if (string.IsNullOrEmpty(workId))
+            return;
+        using var _snap = DownloadListSnapshot.InvalidateOnExit();
+        Db.Execute("UPDATE \"download_list\" SET \"status\" = '0', \"error\" = NULL WHERE \"work_id\" = @w AND \"status\" = '2'",
+            ("@w", workId));
+        RequeueNoLink(Db.Select("SELECT \"UUID\", \"work_id\" FROM \"download_list\" WHERE \"work_id\" = @w AND \"status\" = '6'",
+            ("@w", workId)));
+        DownloadEngine.StartByUser();
+    }
+
+    /// <summary>「无可用下载连接」占位行（UUID, work_id）清掉 7 天空结果缓存，转回 '5' 重新交给 AS 自动解析。</summary>
+    private static void RequeueNoLink(List<object?[]>? rows)
+    {
         foreach (var r in rows ?? [])
         {
             var uuid = r[0] as string ?? "";
@@ -197,10 +224,15 @@ public static class DownloadListActions
             // 自动解析流水线（AS 搜索 + 组合下载 + 占位行存活判定）在 WebServer 里，两端共用同一入口
             WebServer.KickAutoResolve(work, uuid);
         }
-        // 上次退出时还没轮到解析的占位行（'5'）也一并重新排队（已在排队的不会重复）
-        WebServer.ResumePendingAutoResolve();
-        DownloadEngine.Start();
     }
+
+    /// <summary>
+    /// 作品行的「重新搜索」只给 DLsite 作品（RJ/BJ/VJ 号）：别的来源（FB/FT/EH/PX…）拿去 DLsite 搜不到东西。
+    /// asmr.one 作品也是 RJ 号，但它是直链源，重新搜索走的是 AS 论坛，故按 source 排除。
+    /// </summary>
+    public static bool CanResearch(string workId, string? source) =>
+        System.Text.RegularExpressions.Regex.IsMatch(workId, @"^(?:RJ|BJ|VJ)\d+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+        && !string.Equals(source, "asmr", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>删除尚未下载完成时留下的占位作品行（已入库的不动，避免清下载列表把媒体库作品删没）。</summary>
     private static void ClearPlaceholderWork(string workId)

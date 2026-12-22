@@ -3,15 +3,44 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ctrl="clr-namespace:R18MediaLibrary.Controls">
     <!-- 「作品搜索」分区里 E-Hentai 来源的结果区（对齐 Web 端 src/Web/js/ehentai.js 的两个面板）。
-         工具栏（返回搜索结果 + 来源下拉 + 输入框 + 查询 + 详情页的下载 / 打开）由宿主 SearchPage 统一提供，本控件只管结果。
+         工具栏（返回 · 来源下拉 · 输入框 · 查询 · 详情页的下载 / 打开）由宿主 SearchPage 统一提供，本控件只管结果。
          层级只有两级：results（画廊网格）/ detail（单本画廊内容），没有 FANBOX 那种「作家」中间层。 -->
+    <UserControl.Resources>
+        <!-- 看图覆盖层两侧的翻页按钮（Web .lb-btn：半透明白底、圆角 8、30px 字）；到头禁用变淡（不循环） -->
+        <Style x:Key="LightboxNavButton" TargetType="Button">
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontSize" Value="30" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="#1AFFFFFF" CornerRadius="8" Padding="18,4,18,10">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="#33FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.25" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 选择操作条（Web .toolbar.fb-selbar）：仅画廊网格显示。已选计数撑开，右侧 全选 / 清空 / 下载选中 -->
+        <!-- 选择操作条（Web .toolbar.fb-selbar）：仅画廊网格、且首页有结果时显示（空结果 / 出错不出现）。
+             已选计数撑开，右侧 全选 / 清空 / 下载选中 -->
         <Border x:Name="SelectBar" Grid.Row="0" Style="{StaticResource ToolbarCard}" Visibility="Collapsed">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -54,8 +83,17 @@
                     <DataTemplate>
                         <!-- 结构对齐 Web 的 .card.mk：封面占卡片高度 2/3，底部 1/3 放标题 + 常驻操作按钮行；
                              PickCard = 悬停描边 + 已选 2px 强调描边（.card.picked） -->
-                        <Border Style="{StaticResource PickCard}" Padding="0" ClipToBounds="True"
-                                Opacity="{Binding CardOpacity}" ToolTip="{Binding Title}">
+                        <Border Padding="0" ClipToBounds="True" Opacity="{Binding CardOpacity}">
+                            <!-- 置灰的卡片（已下载 / 下载中）悬停不描边（Web .card.dim:hover） -->
+                            <Border.Style>
+                                <Style TargetType="Border" BasedOn="{StaticResource PickCard}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Dimmed}" Value="True">
+                                            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
                             <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="2*" />
@@ -121,6 +159,7 @@
                                         <Button Style="{StaticResource CardActionButton}"
                                                 Visibility="{Binding SelectVisibility}"
                                                 Background="{Binding PickBackground}"
+                                                BorderBrush="{Binding PickBorder}"
                                                 Foreground="{Binding PickForeground}"
                                                 Content="{Binding PickText}"
                                                 Click="PickButton_Click" />
@@ -174,7 +213,8 @@
                                             Grid.IsSharedSizeScope="True" />
                             </Grid>
 
-                            <!-- 全部图片（Web h1.fb-subtitle + .ehgrid）：每格按站点给的单格尺寸、按页码逐张显示该页真图，左下角页码 -->
+                            <!-- 全部图片（Web h1.fb-subtitle + .ehgrid）：每格按站点给的单格尺寸、按页码逐张显示该页真图，左下角页码；
+                                 点任意一格都从那一页打开看图覆盖层（没取到的页在覆盖层里现取） -->
                             <TextBlock x:Name="DetailPagesHeader" FontSize="17" FontWeight="SemiBold"
                                        Margin="0,22,0,0" Visibility="Collapsed" />
                             <!-- .ehnotice：看图额度用尽的提示，红字 13px -->
@@ -227,15 +267,34 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <!-- 加载遮罩 -->
-            <Border x:Name="LoadingOverlay" Background="#96000000" Visibility="Collapsed">
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <ProgressBar IsIndeterminate="True" Width="220" Height="6"
-                                 Foreground="{StaticResource AccentLightBrush}" />
-                    <TextBlock x:Name="LoadingText" Text="正在查询…" Margin="0,12,0,0"
-                               HorizontalAlignment="Center" Foreground="{StaticResource TextBrush}" />
-                </StackPanel>
-            </Border>
+            <!-- 空态 / 加载 / 报错（Web .empty）：画在结果区里，由 SearchEmpty.Show 填内容；空时收起 -->
+            <ContentControl x:Name="EmptyHost" Visibility="Collapsed" />
+        </Grid>
+
+        <!-- 看图覆盖层（对齐 Web 的灯箱：rgba(0,0,0,.93) 铺满本页）：左上「← 返回」+ 标题（文件名 / 第 N 页 · i / N），
+             两侧 ‹ ›（不循环，到头禁用），Esc / 点空白关闭，← → 翻页。图按 ehentai.original 取原图或站点显示图，只缩不放 -->
+        <Grid x:Name="Lightbox" Grid.RowSpan="2" Visibility="Collapsed" Background="#EE000000" Focusable="True"
+              PreviewKeyDown="Lightbox_PreviewKeyDown" MouseLeftButtonUp="Lightbox_MouseUp">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid Margin="12,12,12,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="LightboxBackButton" Content="← 返回" Click="LightboxClose_Click" />
+                <TextBlock x:Name="LightboxTitle" Grid.Column="1" Margin="12,0" VerticalAlignment="Center"
+                           Foreground="#F3F3F3" TextTrimming="CharacterEllipsis" />
+            </Grid>
+            <Image x:Name="LightboxImage" Grid.Row="1" Stretch="Uniform" StretchDirection="DownOnly"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" Margin="84,0,84,12" />
+            <ContentControl x:Name="LightboxStatus" Grid.Row="1" VerticalAlignment="Center" Visibility="Collapsed" />
+            <Button x:Name="LightboxPrevButton" Grid.Row="1" Style="{StaticResource LightboxNavButton}"
+                    HorizontalAlignment="Left" Margin="12,0,0,0" Content="‹" Click="LightboxPrev_Click" />
+            <Button x:Name="LightboxNextButton" Grid.Row="1" Style="{StaticResource LightboxNavButton}"
+                    HorizontalAlignment="Right" Margin="0,0,12,0" Content="›" Click="LightboxNext_Click" />
         </Grid>
     </Grid>
 </UserControl>

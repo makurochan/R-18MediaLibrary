@@ -508,6 +508,7 @@ public static class WebServer
                 case "/api/downtargets": ApiDownTargets(stream); break;
                 case "/api/enqueue": await ApiEnqueueAsync(stream, req); break;
                 case "/api/autodownload": await ApiAutoDownloadAsync(stream, req); break;
+                case "/api/asmr/enqueue": await ApiAsmrEnqueueAsync(stream, req); break;
                 case "/api/combine": await ApiCombineAsync(stream, req); break;
                 // 下载 / 已下载
                 case "/api/downloads": ApiDownloads(stream, req); break;
@@ -602,7 +603,7 @@ public static class WebServer
     [
         "/api/makeralias", "/api/makersettings", "/api/toggle", "/api/movework", "/api/delwork", "/api/runexe",
         "/api/img2video", "/api/img2video/cancel",
-        "/api/enqueue", "/api/autodownload", "/api/combine", "/api/checkhost", "/api/aspoststate",
+        "/api/enqueue", "/api/autodownload", "/api/asmr/enqueue", "/api/combine", "/api/checkhost", "/api/aspoststate",
         "/api/engine", "/api/reparse", "/api/reparseall", "/api/pausework", "/api/resumework",
         "/api/deletework", "/api/research", "/api/clearall", "/api/clearnolink", "/api/clearinvalid", "/api/mark", "/api/dislike",
         "/api/fanbox/enqueue", "/api/account/check", "/api/account/logout",
@@ -2020,22 +2021,42 @@ public static class WebServer
             var t = existed[0][1]?.ToString() ?? "";
             exTime = t.Length > 19 ? t[..19] : t;
         }
-        var workTask = DlsiteApi.GetWorkDataAsync(id);
-        var searchTask = AnimeSharing.TrySearchWorkAsync(id);
+        // 先取 DL API 判定作品类型（同桌面端 SearchPage）：音声(SOU)且优先来源为 asmr.one 时
+        // 先问 asmr.one 有没有这部作品——有就不再请求 AS 论坛，前端只画「asmr.one 直链下载」横幅；
+        // 没有则照常回退论坛搜索。未配置 asmr 账号时不做可用性检查、照样走横幅（点下载时提示去桌面端配置）
+        // 论坛搜索与 DL API 同时发出（不必为判定类型多等一轮），走 asmr 时丢弃论坛结果
+        DlWork? work;
+        List<AsSearchResult>? found;
+        var forumTask = AnimeSharing.TrySearchWorkAsync(id);
         try
         {
-            await Task.WhenAll(workTask, searchTask);
+            work = await DlsiteApi.GetWorkDataAsync(id);
+            SearchCache[id] = work;
+            var asmr = await AsmrAvailabilityAsync(id, work);
+            if (asmr != null)
+            {
+                _ = forumTask.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                WriteJson(stream, 200, new
+                {
+                    id,
+                    work = new { name = work?.WorkName ?? "", maker = work?.MakerName ?? "", type = work?.WorkType ?? "" },
+                    existed = exName != null, existedName = exName, existedTime = exTime,
+                    results = Array.Empty<object>(),
+                    asmr = new { account = asmr.Value },
+                });
+                return;
+            }
+            found = await forumTask;
         }
         catch (Exception e)
         {
+            _ = forumTask.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
             WriteJson(stream, 200, new { id, error = "查询失败：" + e.Message, results = Array.Empty<object>() });
             return;
         }
-        var work = workTask.Result;
-        SearchCache[id] = work;
         // 论坛搜索失败（不是「没搜到」）：照样回作品信息，但带上错误，前端不至于显示成「0 个结果」
-        var searchFailed = searchTask.Result == null;
-        var found = searchTask.Result ?? [];
+        var searchFailed = found == null;
+        found ??= [];
         // 已确认下不了的帖子照样列出（标 dead，前端不再自动扫它）；全是这种帖子即记成「AS · 无」
         var dead = AsDeadPosts.Lookup(found.Select(r => r.Url));
         if (!searchFailed)
@@ -2053,6 +2074,73 @@ public static class WebServer
             results,
             error = searchFailed ? "AS 论坛搜索失败（网络或站点异常），请稍后重试" : null,
         });
+    }
+
+    /// <summary>
+    /// 这部作品是否走 asmr.one（与桌面端 SearchPage 同一判定）：SOU + 优先 asmr.one，且 asmr.one 确有该作品。
+    /// 返回 null = 不走（照常搜 AS 论坛）；true = 走且账号已配置；false = 走但 asmr 账号未配置（跳过了可用性检查，
+    /// 前端照样画横幅，点下载时提示去桌面端配置）。
+    /// </summary>
+    private static async Task<bool?> AsmrAvailabilityAsync(string id, DlWork? work)
+    {
+        if (!string.Equals(work?.WorkType, "SOU", StringComparison.OrdinalIgnoreCase) || !AppConfig.SouUsesAsmr)
+            return null;
+        if (!AsmrConfigured)
+            return false;
+        try
+        {
+            var detail = await AsmrApi.GetWorkDetailAsync(AsmrApi.RjToId(id));
+            if (detail is { Files.Count: > 0 })
+                return true;
+        }
+        catch (Exception e)
+        {
+            // asmr.one 连不上：与「没有这部作品」一样回退论坛，不让整次搜索失败
+            Logger.Warning($"{id} asmr.one 可用性检查失败：{e.Message}");
+        }
+        Logger.Info($"{id} asmr.one 无此作品，回退到 Anime-sharing 搜索");
+        return null;
+    }
+
+    private static bool AsmrConfigured =>
+        !string.IsNullOrEmpty(AppConfig.AsmrUsername) && !string.IsNullOrEmpty(AppConfig.AsmrPassword);
+
+    /// <summary>
+    /// asmr.one 直链下载（作品搜索里的「asmr.one 直链下载」横幅）：{ id, lib, folder }，
+    /// 入队走 <see cref="AsmrService.EnqueueByRjAsync"/>，与桌面端横幅同一实现。
+    /// </summary>
+    private static async Task ApiAsmrEnqueueAsync(NetworkStream stream, Request req)
+    {
+        string id = "", lib = "", folder = "";
+        try
+        {
+            using var doc = JsonDocument.Parse(Encoding.UTF8.GetString(req.Body));
+            var root = doc.RootElement;
+            id = (root.TryGetProperty("id", out var i) ? i.GetString() ?? "" : "").Trim().ToUpperInvariant();
+            lib = root.TryGetProperty("lib", out var l) ? l.GetString() ?? "" : "";
+            folder = root.TryGetProperty("folder", out var f) ? f.GetString() ?? "" : "";
+        }
+        catch (Exception)
+        {
+            // 解析失败按非法请求处理
+        }
+        if (!WorkIdRe.IsMatch(id))
+        {
+            WriteJson(stream, 400, new { error = "番号格式错误（RJ/BJ/VJ + 数字）" });
+            return;
+        }
+        if (!AsmrConfigured)
+        {
+            WriteJson(stream, 200, new { ok = false, error = "请先在桌面端「系统设置 → ASMR.ONE」填写账号" });
+            return;
+        }
+        // 作品名优先用搜索时已取到的 DL API 数据，没有再现取（取不到也无妨，元数据补全会覆盖）
+        var work = SearchCache.GetValueOrDefault(id) ?? await DlsiteApi.GetWorkDataAsync(id);
+        var result = await AsmrService.EnqueueByRjAsync(id, work?.WorkName ?? "",
+            folder.Length > 0 ? folder : null, lib.Length > 0 ? lib : null);
+        WriteJson(stream, 200, result.Ok
+            ? new { ok = true, files = result.FileCount, error = (string?)null }
+            : new { ok = false, files = 0, error = (string?)(result.Error ?? "入队失败") });
     }
 
     /// <summary>按社团号（RG）返回该社团作品列表的某一页。</summary>
@@ -2075,7 +2163,7 @@ public static class WebServer
         {
             works = works.Select(w => new
             {
-                id = w.WorkId, title = w.Title, thumb = w.Thumb,
+                id = w.WorkId, title = w.Title, thumb = w.Thumb, type = w.TypeDisplay,
                 inLib = states.ContainsKey(w.WorkId),
                 state = states.GetValueOrDefault(w.WorkId, ""),
                 disliked = disliked.Contains(w.WorkId),
@@ -2108,7 +2196,7 @@ public static class WebServer
         {
             works = works.Select(w => new
             {
-                id = w.WorkId, title = w.Title, thumb = w.Thumb,
+                id = w.WorkId, title = w.Title, thumb = w.Thumb, type = w.TypeDisplay,
                 inLib = states.ContainsKey(w.WorkId),
                 state = states.GetValueOrDefault(w.WorkId, ""),
                 disliked = disliked.Contains(w.WorkId),
@@ -2736,7 +2824,10 @@ public static class WebServer
                 pct = (int)groupPct, statusText = aggText, color = aggColor,
                 totalSpeed,
                 speed = totalSpeed > 0 ? FormatSpeed(totalSpeed) : "",
-                canReparse = w.HasFailed && workId.Length > 0,
+                // 「重新解析」：有解析失败或无可用连接（'6'）的行，与「全部重新解析」覆盖范围一致；
+                // 「重新搜索」只给 DLsite 作品（非 RJ 的 FB/FT/EH/PX 与 asmr 作品拿去 DLsite 搜不到东西）
+                canReparse = w.CanReparse,
+                canResearch = w.CanResearch,
                 // 有下载中/等待分卷可"停止"；有已暂停分卷可"下载"（继续）；非空番号始终可"删除"
                 canPause = w.HasActive && workId.Length > 0,
                 canResume = w.HasPaused && workId.Length > 0,
@@ -2939,12 +3030,9 @@ public static class WebServer
     private static void ApiReparse(NetworkStream stream, Request req)
     {
         var id = ReadStringField(req.Body, "id");
+        // 与桌面端作品行共用：失败分卷重新排队 + 无可用连接占位重新自动解析，并解除手动暂停
         if (id.Length > 0)
-        {
-            Db.Execute("UPDATE \"download_list\" SET \"status\" = '0', \"error\" = NULL WHERE \"work_id\" = @w AND \"status\" = '2'",
-                ("@w", id));
-            DownloadEngine.StartByUser();
-        }
+            DownloadListActions.ReparseWork(id);
         WriteJson(stream, 200, new { ok = true });
     }
 
@@ -3318,6 +3406,7 @@ public static class WebServer
 
     private static void ApiResearch(NetworkStream stream, Request req)
     {
+        using var _snap = DownloadListSnapshot.InvalidateOnExit();
         var id = ReadStringField(req.Body, "id");
         if (id.Length > 0)
             DownloadEngine.PurgeWorkDownload(id);
@@ -3774,6 +3863,8 @@ public static class WebServer
                 state = states.GetValueOrDefault(p.Id, ""),
                 // 官方站：当前账号的赞助档位看不到这篇（卡片置灰、不可选），fee 是所需金额
                 locked = p.Locked, fee = p.FeeRequired,
+                // 能否选中下载：与桌面端共用 FanboxSource.IsSelectable（没有附件也没有网盘链接的投稿不可选）
+                selectable = FanboxSource.IsSelectable(p, states.GetValueOrDefault(p.Id, "")),
             }),
             hasMore,
         });
@@ -4155,6 +4246,8 @@ public static class WebServer
             busy,
             status,
             summary = DlsiteWatchService.IdleSummary(dlWatches),
+            // 筛选表单的作品形式选项（与服务端判定同一份，前端不另存）
+            types = DlsiteWatchFilter.TypeOptions.Select(t => new { code = t.Code, name = t.Name }),
             watches = dlWatches.Select(w => new
             {
                 id = w.MakerId, name = w.Display, kind = w.Kind, url = w.IsUrl ? w.MakerId : "",
@@ -4165,6 +4258,12 @@ public static class WebServer
                 next = DlsiteWatchService.NextCheckText(w),
                 // ci-en 公开 CDN，浏览器直接取；列表页监控没有社团头像
                 icon = w.IsUrl ? "" : DlsiteMakerIcon.IconUrl(w.MakerId),
+                filter = new
+                {
+                    types = w.Filter.Types, titleAny = w.Filter.TitleAny, titleNone = w.Filter.TitleNone,
+                    genreAny = w.Filter.GenreAny, genreNone = w.Filter.GenreNone,
+                },
+                filterText = w.Filter.Summary(),
             }),
         });
     }
@@ -4181,11 +4280,12 @@ public static class WebServer
             ReadIntField(req.Body, "interval"),
             ReadBoolField(req.Body, "backfill"),
             ReadStringField(req.Body, "lib"),
-            ReadStringField(req.Body, "folder"));
+            ReadStringField(req.Body, "folder"),
+            ReadDlsiteFilter(req.Body));
         WriteJson(stream, 200, new { ok, message });
     }
 
-    /// <summary>改间隔 / 暂停恢复 / 移除（remove=true 时其余字段忽略）。</summary>
+    /// <summary>改间隔 / 暂停恢复 / 筛选条件 / 移除（remove=true 时其余字段忽略）。</summary>
     private static void ApiDlsiteWatchUpdate(NetworkStream stream, Request req)
     {
         // 键是列表里原样回来的社团号或列表页地址，不能再转大写（地址大小写敏感）
@@ -4205,7 +4305,25 @@ public static class WebServer
             DlsiteWatchService.SetInterval(makerId, interval);
         if (ReadOptionalBoolField(req.Body, "enabled") is { } on)
             DlsiteWatchService.SetEnabled(makerId, on);
+        if (ReadDlsiteFilter(req.Body) is { } filter && DlsiteWatchService.Get(makerId) != null)
+            DlsiteWatchService.SetFilter(makerId, filter);
         WriteJson(stream, 200, new { ok = true });
+    }
+
+    /// <summary>请求体里的 filter 对象（DLsite 监控筛选）；没带这个字段返回 null（= 不改 / 沿用）。</summary>
+    private static DlsiteWatchFilter? ReadDlsiteFilter(byte[] body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(Encoding.UTF8.GetString(body));
+            return doc.RootElement.TryGetProperty("filter", out var f) && f.ValueKind == JsonValueKind.Object
+                ? DlsiteWatchFilter.Parse(f.GetRawText())
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>立即检查（id 为空 = 全部）；检查在后台跑，前端轮询 /api/dlsite/watches 看进度。</summary>
@@ -4473,6 +4591,8 @@ public static class WebServer
         maker = EhentaiService.MakerNameOf(g),
         tags = g.Tags,
         cover = g.Thumb,
+        // 站点上的画廊地址按配置的站点（表站 / 里站）拼好，前端「打开」直接用，不在前端写死域名
+        pageUrl = g.PageUrl,
         state = (states ?? EhentaiService.GalleryStates([g.Gid])).GetValueOrDefault(g.Gid.ToString(), ""),
     };
 

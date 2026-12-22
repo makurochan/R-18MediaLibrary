@@ -57,15 +57,26 @@ public class FanboxCardItem : ObservableBase
     public bool Selectable { get; init; }
     /// <summary>卡片来源：artist=作家卡（无操作按钮）/ post=作家主页作品。</summary>
     public string Kind { get; init; } = "post";
-    /// <summary>官方站：当前账号的赞助档位看不到这篇时的提示（「🔒 ¥500」），空表示看得到。</summary>
+    /// <summary>官方站 / Fantia：当前账号的赞助档位看不到这篇。</summary>
+    public bool Locked { get; init; }
+    /// <summary>看不到时封面底部角标的文案（「🔒 ¥500」，不知道金额时「🔒 需赞助」），金额只写在角标上。</summary>
     public string LockText { get; init; } = "";
 
     public Visibility TagVisibility => TagText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility MetaVisibility => MetaText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-    /// <summary>状态文案：已品悦在界面上一律显示为「已下载」；未下载但看不到（未赞助）的显示锁标。</summary>
-    public string StateText => State == "已品悦" ? I18n.Tr("已下载") : State.Length > 0 ? State : LockText;
+    /// <summary>封面底部角标：已品悦在界面上一律显示为「已下载」；未下载但看不到（未赞助）的显示锁标与金额。</summary>
+    public string StateText => State == "已品悦" ? I18n.Tr("已下载") : State.Length > 0 ? I18n.Tr(State) : LockText;
     public Visibility StateVisibility => StateText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>
+    /// 不可选时卡内那颗禁用按钮的文案（Web fbMakePostCard）：已下载 / 下载中 / 「🔒 需赞助」（金额只在角标上）；
+    /// 站上既没有附件也没有网盘链接的投稿写「无可下载」（Web 同此：/api/fanbox/posts 的 selectable 也取自 FanboxSource.IsSelectable）。
+    /// </summary>
+    public string ButtonText => State == "已品悦" ? I18n.Tr("已下载")
+        : State.Length > 0 ? I18n.Tr(State)
+        : Locked ? "🔒 " + I18n.Tr("需赞助")
+        : I18n.Tr("无可下载");
 
     // 卡内按钮行二选一：未下载的作品可 选择/下载；已下载或下载中则是禁用的状态按钮。作家卡不带按钮。
     public Visibility SelectVisibility =>
@@ -74,8 +85,11 @@ public class FanboxCardItem : ObservableBase
     public Visibility BusyVisibility =>
         Kind == "post" && !Selectable ? Visibility.Visible : Visibility.Collapsed;
 
-    /// <summary>已入库/下载中的作品降亮，与 Web 的 .card.dim 等价。</summary>
-    public double CardOpacity => Kind == "post" && !Selectable ? 0.5 : 1.0;
+    /// <summary>已入库/下载中/不可下的作品降亮，与 Web 的 .card.dim 等价。</summary>
+    public double CardOpacity => Dimmed ? 0.5 : 1.0;
+
+    /// <summary>置灰：降亮且悬停不描边（Web .card.dim / .card.dim:hover）。</summary>
+    public bool Dimmed => Kind == "post" && !Selectable;
 
     private bool _isPicked;
     public bool IsPicked
@@ -87,6 +101,7 @@ public class FanboxCardItem : ObservableBase
                 return;
             Raise(nameof(PickText));
             Raise(nameof(PickBackground));
+            Raise(nameof(PickBorder));
             Raise(nameof(PickForeground));
         }
     }
@@ -98,6 +113,11 @@ public class FanboxCardItem : ObservableBase
     public Brush PickBackground => IsPicked
         ? Application.Current?.TryFindResource("AccentBrush") as Brush ?? Brushes.DodgerBlue
         : Application.Current?.TryFindResource("ButtonBrush") as Brush ?? Brushes.DimGray;   // .mcard-actions button：surface2
+
+    /// <summary>已选时描边也转强调色（.primary 的底与描边同色），未选是普通描边。</summary>
+    public Brush PickBorder => IsPicked
+        ? Application.Current?.TryFindResource("AccentBrush") as Brush ?? Brushes.DodgerBlue
+        : Application.Current?.TryFindResource("BorderBrush") as Brush ?? Brushes.DimGray;
 
     /// <summary>强调色底上用白字，未选时用常规文字色。</summary>
     public Brush PickForeground => IsPicked
@@ -113,13 +133,14 @@ public class FanboxCardItem : ObservableBase
 }
 
 /// <summary>
-/// 「作品搜索」分区中 FANBOX 来源（pawchive）的结果区：搜作家 → 作家主页选作品 → 批量/单篇下载。
+/// 「作品搜索」分区中 FANBOX 系来源（Pawchive / FANBOX 官方站 / Fantia，取数经 <see cref="FanboxSource"/> 分流）的结果区：
+/// 搜作家 → 作家主页选作品 → 批量/单篇下载。
 /// 只做搜索与下载，不含媒体库浏览——已下载的 fanbox 作品落在磁盘的媒体库目录里，程序内不再建卡片视图。
 ///
 /// 交互与样式以 Web 端 src/Web/js/fanbox.js 为基准：单个搜索结果直接进主页、卡内按钮选择、
-/// 下拉到底自动翻页、已下载/下载中的作品置灰且不可选。
-/// 工具栏（来源下拉 + 输入框 + 查询 + 返回作家列表）由宿主 <see cref="SearchPage"/> 提供。
-/// 层级（_level）：artists（作家结果）/ posts（作家主页）/ detail（单篇作品内容）/ watch（作家监控）。
+/// 下拉到底自动翻页、已下载/下载中的作品置灰且不可选；空态 / 加载 / 报错画在结果区（<see cref="SearchEmpty"/>）。
+/// 工具栏（返回 · 来源下拉 · 输入框 · 查询 · 详情页的下载）由宿主 <see cref="SearchPage"/> 提供。
+/// 层级（_level）：artists（作家结果）/ posts（作家主页）/ detail（单篇作品内容）。
 /// </summary>
 public partial class FanboxSearchView : UserControl
 {
@@ -148,6 +169,13 @@ public partial class FanboxSearchView : UserControl
     private int _offset;
     private bool _hasMore;
     private bool _loadingMore;
+    private bool _postsLoaded;      // 作家主页首页已取到（之前不显示选择条，Web 在首页返回后才建 .fb-selbar）
+    private DateTime _retryAfter;   // 翻页失败后的退避：这之前不再请求（Web pagedObserver 的 5 秒）
+
+    // 各层的空态 / 加载 / 报错（null = 正常显示内容）：换层时按层恢复，同 Web 各 pane 各自保留内容
+    private EmptyState? _artistsEmpty;
+    private EmptyState? _postsEmpty;
+    private EmptyState? _detailEmpty;
 
     // 作品详情
     private readonly ObservableCollection<FanboxImageItem> _detailImages = [];
@@ -160,17 +188,20 @@ public partial class FanboxSearchView : UserControl
     private string _detailPostId = "";
     private string _detailState = "";
     private bool _detailLocked;     // 官方站：当前账号看不到这篇（未赞助到该档位），「下载」转成禁用的锁标
+    private bool _detailReady;      // 详情已取到并渲染（之前不亮搜索栏上的「下载」，同 E-Hentai）
+    private bool _detailBusy;       // 搜索栏上的「下载」正在入队（显示「入队中…」）
     private int _detailGen;     // 详情请求代际：与 _generation 分开，看详情不该作废主页的分页
+    private bool _enqueuing;    // 同一时刻只入队一批（Web once('fbEnqueue')）
 
-    // 作家监控（列表与间隔在系统设置里，这里只管作家主页那颗按钮）
+    // 作家监控（列表与间隔在「作品监控」页里，这里只管作家主页那颗按钮）
     private bool _watched;                      // 当前作家是否已在监控中
 
     private static readonly Regex ArtistUrlRe = new(@"/fanbox/user/(\d+)", RegexOptions.IgnoreCase);
 
-    /// <summary>结果计数/提示文案变化（宿主显示在搜索框下方）。</summary>
+    /// <summary>计数行文案变化（宿主显示在搜索栏下方；只放计数 / 作家名，空态与报错画在结果区）。</summary>
     public event Action<string>? StatusChanged;
 
-    /// <summary>「返回作家列表」按钮是否应该显示。</summary>
+    /// <summary>搜索栏上的「返回」按钮是否应该显示。</summary>
     public event Action<bool>? BackAvailabilityChanged;
 
     /// <summary>详情页「下载」按钮（在宿主的搜索栏上）需要重新取一次文案/可用性。</summary>
@@ -183,27 +214,28 @@ public partial class FanboxSearchView : UserControl
     /// <summary>返回按钮文案：两级都只写「返回」，回哪一层看当前层级（对齐 Web fbUpdateToolbarBtns）。</summary>
     public string BackLabel => I18n.Tr("返回");
 
-    // ---------- 详情页「下载」（按钮在宿主 SearchPage 的搜索栏上，查询 与 返回 之间）----------
+    // ---------- 详情页「下载」（按钮在宿主 SearchPage 的搜索栏上，排在「查询」之后）----------
 
-    /// <summary>只在作品详情层显示。</summary>
-    public bool CanDownloadDetail => _level == "detail" && _detailPostId.Length > 0;
+    /// <summary>只在作品详情层、详情取到之后显示（Web fbUpdateToolbarBtns 要等 fbDetail）。</summary>
+    public bool CanDownloadDetail => _level == "detail" && _detailReady && _detailPostId.Length > 0;
 
-    /// <summary>已入库/下载中时转成状态文案（同 Web 的工具栏「下载」）。</summary>
-    public string DetailDownloadLabel => _detailState switch
+    /// <summary>已入库/下载中时转成状态文案（同 Web 的工具栏「下载」）；入队途中「入队中…」。</summary>
+    public string DetailDownloadLabel => _detailBusy ? I18n.Tr("入队中…") : _detailState switch
     {
         "已品悦" => I18n.Tr("已下载"),
-        "下载中" or "已下载" => _detailState,
+        "下载中" or "已下载" => I18n.Tr(_detailState),
         _ => _detailLocked ? "🔒 " + I18n.Tr("需赞助") : I18n.Tr("下载"),
     };
 
-    /// <summary>已入库/下载中的作品不必再下；看不到的（未赞助）下不了。</summary>
-    public bool DetailDownloadEnabled => _detailState is not ("已品悦" or "下载中" or "已下载") && !_detailLocked;
+    /// <summary>已入库/下载中的作品不必再下；看不到的（未赞助）下不了；入队途中不能再点。</summary>
+    public bool DetailDownloadEnabled =>
+        !_detailBusy && _detailState is not ("已品悦" or "下载中" or "已下载") && !_detailLocked;
 
     /// <summary>宿主搜索栏的「下载」：入队当前详情这一篇。</summary>
     public void DownloadDetail()
     {
-        if (_detailPostId.Length > 0)
-            _ = EnqueueAsync([_detailPostId]);
+        if (_detailPostId.Length > 0 && DetailDownloadEnabled)
+            _ = EnqueueAsync([_detailPostId], null, fromDetail: true);
     }
 
     /// <summary>宿主的返回按钮：按当前层级回上一层。</summary>
@@ -228,13 +260,13 @@ public partial class FanboxSearchView : UserControl
         SelectAllButton.Content = I18n.Tr("全选");
         UpdateWatchButton();
         SelectNoneButton.Content = I18n.Tr("清空");
-        DownloadSelectedButton.Content = I18n.Tr("下载选中");
-        LoadingText.Text = I18n.Tr("正在查询…");
+        if (!_enqueuing)
+            DownloadSelectedButton.Content = I18n.Tr("下载选中");
         UpdateSelectInfo();
     }
 
-    /// <summary>输入框的占位提示（宿主切到本来源时取用）。</summary>
-    public static string InputHint => I18n.Tr("作家名 / 作家 ID，或粘贴 pawchive 作家链接");
+    /// <summary>输入框的占位提示（宿主切到本来源时取用，同 Web 的 SEARCH_SOURCES.fanbox.placeholder）。</summary>
+    public static string InputHint => I18n.Tr("作家名 / 作家 ID，或 pawchive 作家链接");
 
     /// <summary>官方站来源的占位提示（对齐 Web 的 SEARCH_SOURCES.fanboxcc）。</summary>
     public static string OfficialInputHint =>
@@ -263,7 +295,9 @@ public partial class FanboxSearchView : UserControl
         _posts.Clear();
         _artistId = _artistName = _publicId = "";
         _fromArtists = false;
-        LoadingOverlay.Visibility = Visibility.Collapsed;
+        _postsLoaded = false;
+        _detailReady = false;
+        _artistsEmpty = _postsEmpty = _detailEmpty = null;
         ShowLevel("artists");
         SetStatus("");
     }
@@ -280,11 +314,28 @@ public partial class FanboxSearchView : UserControl
     private void ShowLevel(string level)
     {
         _level = level;
-        SelectBar.Visibility = level == "posts" ? Visibility.Visible : Visibility.Collapsed;
-        CardList.Visibility = level is "artists" or "posts" ? Visibility.Visible : Visibility.Collapsed;
-        DetailPane.Visibility = level == "detail" ? Visibility.Visible : Visibility.Collapsed;
+        ApplyPane();
         BackAvailabilityChanged?.Invoke(CanGoBack);
         DetailDownloadChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// 按当前层级摆结果区：该层有空态 / 加载 / 报错就只画它（Web 的 .empty 占满那个 pane），否则显示内容。
+    /// 选择条只在作家主页有作品时才出现（空结果、出错、换站 / 换账号后都收起）。
+    /// </summary>
+    private void ApplyPane()
+    {
+        var empty = _level switch
+        {
+            "artists" => _artistsEmpty,
+            "posts" => _postsEmpty,
+            _ => _detailEmpty,
+        };
+        SelectBar.Visibility = _level == "posts" && _postsLoaded && _postsEmpty is null && _cards.Count > 0
+            ? Visibility.Visible : Visibility.Collapsed;
+        CardList.Visibility = _level is "artists" or "posts" ? Visibility.Visible : Visibility.Collapsed;
+        DetailPane.Visibility = _level == "detail" && empty is null ? Visibility.Visible : Visibility.Collapsed;
+        SearchEmpty.Show(EmptyHost, empty);
     }
 
     // ---------- 搜索 ----------
@@ -322,15 +373,15 @@ public partial class FanboxSearchView : UserControl
     {
         var generation = ++_generation;
         _fromArtists = false;
-        ShowLevel("artists");
         _cards.Clear();
-        SetStatus("");
-        LoadingText.Text = IsFantia ? I18n.Tr("正在查询 fantia.jp…")
+        _artistCards = [];
+        _artistsEmpty = new EmptyState(IsFantia ? I18n.Tr("正在查询 fantia.jp…")
             : IsOfficial ? I18n.Tr("正在查询 fanbox.cc…")
             : PawchiveApi.CreatorsReady
                 ? I18n.Tr("正在搜索作家…")
-                : I18n.Tr("正在下载站点作家索引（约 15MB），首次搜索稍慢…");
-        LoadingOverlay.Visibility = Visibility.Visible;
+                : I18n.Tr("正在下载站点作家索引（约 15MB），首次搜索稍慢…"), Loading: true);
+        ShowLevel("artists");
+        SetStatus("");
 
         List<PawchiveArtist> artists;
         string? error;
@@ -340,10 +391,10 @@ public partial class FanboxSearchView : UserControl
         {
             (artists, error) = await FanboxSource.SearchArtistsAsync(_account, keyword);
         }
-        finally
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException)
         {
-            if (generation == _generation)
-                LoadingOverlay.Visibility = Visibility.Collapsed;
+            artists = [];
+            error = I18n.Tr("加载失败，请重试");
         }
         if (generation != _generation)
             return;
@@ -351,14 +402,19 @@ public partial class FanboxSearchView : UserControl
         // 只有一个结果 → 直接进入该作家主页（对齐 Web：免去多余一次点击）
         if (artists.Count == 1 && !mine)
         {
+            _artistsEmpty = null;
             await OpenArtistAsync(artists[0].Id, artists[0].Name, artists[0].PublicId, fromArtists: false);
             return;
         }
         if (artists.Count == 0)
         {
-            SetStatus(error ?? (mine ? I18n.Tr("还没有赞助或关注任何作家") : I18n.Tr("没有匹配的作家")));
+            // 空结果与出错都画在结果区（Web .empty），计数行留空
+            _artistsEmpty = new EmptyState(error ?? (mine ? I18n.Tr("还没有赞助或关注任何作家") : I18n.Tr("没有匹配的作家")));
+            ApplyPane();
             return;
         }
+        _artistsEmpty = null;
+        ApplyPane();
 
         _artistCards = artists.Select(a => new FanboxCardItem
         {
@@ -383,7 +439,10 @@ public partial class FanboxSearchView : UserControl
         _ = LoadThumbnailsAsync(generation);
     }
 
-    /// <summary>宿主的「返回作家列表」：回到上一次的作家搜索结果（结果已缓存，不重新请求）。</summary>
+    /// <summary>
+    /// 宿主的「返回」（作家主页那一层）：回到上一次的作家搜索结果（结果已缓存，不重新请求）。
+    /// 计数行清空（同 Web fbGoBackToArtists）。
+    /// </summary>
     public void GoBackToArtists()
     {
         if (_artistCards.Count == 0)
@@ -393,8 +452,9 @@ public partial class FanboxSearchView : UserControl
         foreach (var card in _artistCards)
             _cards.Add(card);
         _fromArtists = false;
+        _artistsEmpty = null;
         ShowLevel("artists");
-        SetStatus(I18n.Format(I18n.Tr("搜索到 {n} 位作家"), ("n", _artistCards.Count)));
+        SetStatus("");
         _ = LoadThumbnailsAsync(generation);
     }
 
@@ -412,6 +472,9 @@ public partial class FanboxSearchView : UserControl
         _offset = 0;
         _hasMore = true;
         _loadingMore = false;
+        _postsLoaded = false;
+        _retryAfter = default;
+        _postsEmpty = new EmptyState(I18n.Tr("正在获取作品…"), Loading: true);
         ShowLevel("posts");
         UpdateSelectInfo();
         // 监控只走 pawchive（后台轮询不该拿着登录 cookie 反复敲官方站），官方站与 Fantia 来源不给这颗按钮
@@ -419,8 +482,6 @@ public partial class FanboxSearchView : UserControl
         WatchToggleButton.Visibility = FanboxSource.CanWatch(_account) ? Visibility.Visible : Visibility.Collapsed;
         UpdateWatchButton();
         SetStatus("");
-        LoadingText.Text = I18n.Tr("正在获取作品…");
-        LoadingOverlay.Visibility = Visibility.Visible;
 
         // 作家名未知（直接输入作家号/链接进来）时补一次作家信息
         if (_artistName.Length == 0 &&
@@ -433,11 +494,12 @@ public partial class FanboxSearchView : UserControl
         }
 
         await LoadMorePostsAsync(generation);
-        if (generation == _generation)
-            LoadingOverlay.Visibility = Visibility.Collapsed;
     }
 
-    /// <summary>取下一批作品并追加到网格（pawchive 每页 50 条，官方站一次拼几页）。</summary>
+    /// <summary>
+    /// 取下一批作品并追加到网格（pawchive 每页 50 条，官方站一次拼几页）。
+    /// 首页取不到：结果区换成报错（选择条不出现）；后续页取不到：停在已加载的部分，5 秒后可再试（Web pagedObserver）。
+    /// </summary>
     private async Task LoadMorePostsAsync(int generation)
     {
         if (_loadingMore || !_hasMore)
@@ -450,9 +512,24 @@ public partial class FanboxSearchView : UserControl
                 return;
             if (batch is null)
             {
-                SetStatus(error ?? I18n.Tr("获取作品列表失败"));
-                _hasMore = false;
+                if (!_postsLoaded)
+                {
+                    _hasMore = false;
+                    _postsEmpty = new EmptyState(error ?? I18n.Tr("获取作品列表失败"));
+                    ApplyPane();
+                }
+                else
+                {
+                    _retryAfter = DateTime.Now + SearchEmpty.PagingRetry;
+                    _ = RetryPagingAsync(generation);
+                }
                 return;
+            }
+            if (!_postsLoaded)
+            {
+                _postsLoaded = true;
+                // 首页一篇都没有：结果区写明，选择条不出现
+                _postsEmpty = batch.Count == 0 ? new EmptyState(I18n.Tr("没有作品")) : null;
             }
             _offset += batch.Count;
             _hasMore = hasMore;
@@ -476,12 +553,14 @@ public partial class FanboxSearchView : UserControl
                     MetaText = p.Files.Count > 0
                         ? I18n.Format(I18n.Tr("{n} 文件"), ("n", p.Files.Count)) : "",
                     State = state,
-                    // 官方站：当前账号的赞助档位看不到这篇（对齐 Web 的 🔒 角标与禁用按钮）
+                    // 官方站 / Fantia：当前账号的赞助档位看不到这篇（对齐 Web：角标写金额，按钮写「🔒 需赞助」）
+                    Locked = p.Locked,
                     LockText = p.Locked
                         ? "🔒 " + (p.FeeRequired > 0 ? $"¥{p.FeeRequired}" : I18n.Tr("需赞助")) : "",
                     Selectable = FanboxSource.IsSelectable(p, state),
                 });
             }
+            ApplyPane();
             SetStatus(ArtistLineText());
             _ = LoadThumbnailsAsync(generation);
         }
@@ -491,12 +570,20 @@ public partial class FanboxSearchView : UserControl
         }
     }
 
-    /// <summary>滚动到接近底部时自动加载下一页（与 DLsite 社团作品网格同一交互）。</summary>
+    /// <summary>翻页失败后隔 5 秒，若仍停在底部附近就再取一次（Web pagedObserver 的退避重试）。</summary>
+    private async Task RetryPagingAsync(int generation)
+    {
+        await Task.Delay(SearchEmpty.PagingRetry);
+        if (generation == _generation && _level == "posts" && SearchEmpty.NearBottom(CardList))
+            await LoadMorePostsAsync(generation);
+    }
+
+    /// <summary>滚动到离底 800 以内时自动加载下一页（同 Web pagedObserver，与其它来源的网格一致）。</summary>
     private void CardList_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        if (_level != "posts" || !_hasMore || _loadingMore)
+        if (_level != "posts" || !_hasMore || _loadingMore || DateTime.Now < _retryAfter)
             return;
-        if (e.ExtentHeight > 0 && e.VerticalOffset + e.ViewportHeight >= e.ExtentHeight - 2)
+        if (SearchEmpty.NearBottom(e))
             _ = LoadMorePostsAsync(_generation);
     }
 
@@ -523,7 +610,7 @@ public partial class FanboxSearchView : UserControl
     private void GoBackToPosts()
     {
         ShowLevel("posts");
-        SetStatus(ArtistLineText());
+        SetStatus(_postsLoaded ? ArtistLineText() : "");
     }
 
     /// <summary>
@@ -538,7 +625,10 @@ public partial class FanboxSearchView : UserControl
         var generation = ++_detailGen;
         _detailPostId = card.Id;
         _detailState = card.State;
-        _detailLocked = card.LockText.Length > 0;
+        _detailLocked = card.Locked;
+        _detailReady = false;
+        _detailBusy = false;
+        _detailEmpty = new EmptyState(I18n.Tr("正在获取作品内容…"), Loading: true);
         ShowLevel("detail");
         SetStatus("");   // 标题就在下面的详情里，计数行不再重复一遍
 
@@ -558,19 +648,30 @@ public partial class FanboxSearchView : UserControl
         DetailLinksHeader.Visibility = DetailLinksNote.Visibility = Visibility.Collapsed;
         DetailNoImage.Visibility = Visibility.Collapsed;
         DetailPane.ScrollToTop();
-        LoadingOverlay.Visibility = Visibility.Visible;
 
-        var (post, error) = await FanboxSource.GetPostAsync(_account, _artistId, card.Id);
+        PawchivePost? post;
+        string? error;
+        try
+        {
+            (post, error) = await FanboxSource.GetPostAsync(_account, _artistId, card.Id);
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException)
+        {
+            post = null;
+            error = I18n.Tr("加载失败，请重试");
+        }
         if (generation != _detailGen || _level != "detail")
             return;
-        LoadingOverlay.Visibility = Visibility.Collapsed;
         if (post is null)
         {
-            DetailNoImage.Text = error ?? I18n.Tr("获取作品详情失败");
-            DetailNoImage.Visibility = Visibility.Visible;
+            // 出错画在结果区（Web .empty），「下载」不出现
+            _detailEmpty = new EmptyState(error ?? I18n.Tr("获取作品详情失败"));
+            ApplyPane();
             return;
         }
+        _detailEmpty = null;
         RenderDetail(post);
+        ApplyPane();
         StartDetailImages(generation);
     }
 
@@ -579,9 +680,10 @@ public partial class FanboxSearchView : UserControl
     {
         var done = _detailState == "已品悦";
         _detailLocked = post.Locked;
+        _detailReady = true;
 
         DetailTitle.Text = post.Title.Length > 0 ? post.Title : post.Id;
-        DetailDownloadChanged?.Invoke();   // 「下载」按钮在宿主搜索栏上，由它重新取文案/可用性
+        DetailDownloadChanged?.Invoke();   // 「下载」按钮在宿主搜索栏上，详情到了才出现，由它重新取文案/可用性
 
         var images = post.Files.Where(f => PawchiveApi.IsImageName(f.Name)).ToList();
         var others = post.Files.Where(f => !PawchiveApi.IsImageName(f.Name)).ToList();
@@ -590,7 +692,7 @@ public partial class FanboxSearchView : UserControl
         AddDetailField(I18n.Tr("作家"), _artistName.Length > 0 ? _artistName : _artistId);
         AddDetailField(I18n.Tr("发布"), FormatPublished(post.Published));
         if (post.Tags.Count > 0)
-            AddDetailField(I18n.Tr("标签"), string.Join(" / ", post.Tags));
+            AddDetailField(I18n.Tr("标签"), TagPanel(post.Tags));
         AddDetailField(I18n.Tr("文件"),
             I18n.Format(I18n.Tr("{n} 个（图片 {m}）"), ("n", post.Files.Count), ("m", images.Count)) +
             (links.Count > 0 ? "　" + I18n.Format(I18n.Tr("网盘 {n} 条"), ("n", links.Count)) : ""));
@@ -684,6 +786,25 @@ public partial class FanboxSearchView : UserControl
     {
         if (value.Length == 0)
             return;
+        AddDetailField(key, new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap });
+    }
+
+    /// <summary>标签一个个排成小块（Web .tag：强调色字、右 8 下 4 的间距、自动换行），不再用「 / 」连成一串。</summary>
+    private WrapPanel TagPanel(IEnumerable<string> tags)
+    {
+        var panel = new WrapPanel();
+        foreach (var tag in tags)
+            panel.Children.Add(new TextBlock
+            {
+                Text = tag,
+                Foreground = TryFindResource("AccentLightBrush") as Brush,
+                Margin = new Thickness(0, 0, 8, 4),
+            });
+        return panel;
+    }
+
+    private void AddDetailField(string key, FrameworkElement value)
+    {
         // Web .fields：两列栅格「键 | 值」，键 muted 13px 不换行，行距 6、列距 14；
         // 每行一个小 Grid，键列靠 SharedSizeGroup 对齐（DetailFields 上开了 IsSharedSizeScope）
         var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
@@ -696,25 +817,23 @@ public partial class FanboxSearchView : UserControl
             Foreground = TryFindResource("CaptionBrush") as Brush,
             Margin = new Thickness(0, 1, 14, 0),
         });
-        var v = new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap };
-        Grid.SetColumn(v, 1);
-        row.Children.Add(v);
+        Grid.SetColumn(value, 1);
+        row.Children.Add(value);
         DetailFields.Children.Add(row);
     }
 
-    /// <summary>站点给的是 2026-01-23T08:00:00 这种，去掉中间的 T。</summary>
-    private static string FormatPublished(string raw) =>
-        raw.Length == 0 ? "" : raw.Replace('T', ' ');
+    /// <summary>站点给的是 2026-01-23T08:00:00 这种，去掉 T 与秒、只到分钟（同 Web fbFmtDate）。</summary>
+    private static string FormatPublished(string raw)
+    {
+        if (raw.Length == 0)
+            return "";
+        var s = raw.Replace('T', ' ');
+        return s.Length > 16 ? s[..16] : s;
+    }
 
-    /// <summary>
-    /// 后台下载图集的预览图。
-    ///
-    /// 详情只展示 800px 预览图（img.&lt;host&gt;），不取原图：原图动辄数 MB，而且源站未归档时
-    /// 一律 404（见 DownloadEngine 的预览图回退）。要原图请下载入库。
-    /// 预览图同时在临时目录存一份本地副本，供看图窗口按路径翻页。
-    /// </summary>
     // ---------- 页尾图流的懒加载 ----------
     //
+    // 详情只展示 800px 预览图（img.<host>），不取原图：原图动辄数 MB，而且源站未归档时一律 404。要原图请下载入库。
     // 只下载滚到跟前的图：一篇动辄三四十张，进详情就整篇拉下来会把带宽占满、首屏反而最慢。
     // 首屏那几张（DetailEagerPages）不等滚动事件，渲染完就开始下；其余由 DetailPane 的
     // ScrollChanged 按可见性补队（等价 Web 的 IntersectionObserver + rootMargin）。
@@ -850,7 +969,7 @@ public partial class FanboxSearchView : UserControl
     {
         e.Handled = true;
         if ((sender as FrameworkElement)?.DataContext is FanboxCardItem card)
-            _ = EnqueueAsync([card.Id]);
+            _ = EnqueueAsync([card.Id], sender as Button);   // 入队途中这颗按钮显示「入队中…」
     }
 
     private void SelectAll_Click(object sender, RoutedEventArgs e) => SetAllPicked(true);
@@ -873,88 +992,120 @@ public partial class FanboxSearchView : UserControl
 
     /// <summary>操作条「下载选中」：批量入队当前选中的作品。</summary>
     private void DownloadSelected_Click(object sender, RoutedEventArgs e) =>
-        _ = EnqueueAsync(_cards.Where(c => c.Selectable && c.IsPicked).Select(c => c.Id).ToList());
+        _ = EnqueueAsync(_cards.Where(c => c.Selectable && c.IsPicked).Select(c => c.Id).ToList(),
+            DownloadSelectedButton);
 
     /// <summary>
-    /// 选媒体库 → 入队 → 提示 → 把入队成功的作品就地转为"下载中"（对齐 Web：无需重新拉列表）。
-    /// 操作条的批量下载与卡内单篇下载共用此流程。
+    /// 选媒体库 → 入队 → 提示 → 把入队成功的作品就地转为"下载中"（对齐 Web fbEnqueue：无需重新拉列表）。
+    /// 操作条的批量下载、卡内单篇下载与搜索栏上的详情「下载」共用此流程；
+    /// 入队途中被点的那颗按钮显示「入队中…」并禁用（button 为 null 时是详情「下载」，经 fromDetail 由宿主重画）。
     /// </summary>
-    private async Task EnqueueAsync(IReadOnlyList<string> ids)
+    private async Task EnqueueAsync(IReadOnlyList<string> ids, Button? button, bool fromDetail = false)
     {
         var wanted = ids.ToHashSet();
-        if (wanted.Count == 0)
+        if (wanted.Count == 0 || _enqueuing)
             return;
-
-        // 有媒体库配置时先选下载目标（与 DLsite 搜索的入队流程一致）
-        string? targetFolder = null, targetLib = null;
-        if (AppConfig.ReadMediaLibs().Count > 0)
+        _enqueuing = true;
+        try
         {
-            var dialog = new DownTargetDialog();
-            if (!dialog.Show(Window.GetWindow(this)))
-                return;
-            targetFolder = dialog.SelectedFolder;
-            targetLib = dialog.SelectedLib;
-        }
-
-        DownloadSelectedButton.IsEnabled = false;
-        LoadingText.Text = I18n.Tr("正在加入下载队列…");
-        LoadingOverlay.Visibility = Visibility.Visible;
-
-        // 官方站的作家信息要带上 pixiv 用户号（入库的 maker_id），由 creatorId 现取（有缓存）；
-        // 列表项也只是摘要，入队前要逐篇取详情。pawchive 的列表项本身就是全的，直接用
-        var artist = await FanboxSource.GetArtistAsync(_account, _artistId) ?? new PawchiveArtist
-        {
-            Id = _artistId, Service = FanboxSource.ServiceOf(_account),
-            Name = _artistName, PublicId = _publicId,
-        };
-        var posts = await FanboxSource.ResolveForEnqueueAsync(_account, _artistId, wanted, _posts);
-        var result = posts.Count == 0
-            ? new FanboxEnqueueResult { Error = I18n.Tr("未找到选中的作品") }
-            : await EnqueueAsAccountAsync(artist, posts, targetFolder, targetLib);
-        LoadingOverlay.Visibility = Visibility.Collapsed;
-
-        if (!result.Ok)
-        {
-            InAppDialog.Warn(this, result.Error ?? I18n.Tr("加入下载失败"), I18n.Tr("提示"));
-            UpdateSelectInfo();
-            return;
-        }
-
-        for (var i = 0; i < _cards.Count; i++)
-        {
-            if (!wanted.Contains(_cards[i].Id))
-                continue;
-            _cards[i] = new FanboxCardItem
+            // 有媒体库配置时先选下载目标（标题写作家名，同 Web pickTarget(libs, 作家名)）
+            string? targetFolder = null, targetLib = null;
+            if (AppConfig.ReadMediaLibs().Count > 0)
             {
-                Kind = _cards[i].Kind,
-                Id = _cards[i].Id, Title = _cards[i].Title, ThumbUrl = _cards[i].ThumbUrl,
-                MetaText = _cards[i].MetaText, State = "下载中", Selectable = false,
-                Thumb = _cards[i].Thumb,
-            };
-        }
-        // 正停在被入队作品的详情页时，搜索栏那颗「下载」同步转为禁用的状态按钮
-        if (_level == "detail" && wanted.Contains(_detailPostId))
-        {
-            _detailState = "下载中";
+                var dialog = new DownTargetDialog(label: ArtistLineText());
+                if (!dialog.Show(Window.GetWindow(this)))
+                    return;
+                targetFolder = dialog.SelectedFolder;
+                targetLib = dialog.SelectedLib;
+            }
+
+            var original = button?.Content;
+            if (button != null)
+            {
+                button.IsEnabled = false;
+                button.Content = I18n.Tr("入队中…");
+            }
+            if (fromDetail)
+            {
+                _detailBusy = true;
+                DetailDownloadChanged?.Invoke();
+            }
+
+            FanboxEnqueueResult result;
+            try
+            {
+                // 官方站的作家信息要带上 pixiv 用户号（入库的 maker_id），由 creatorId 现取（有缓存）；
+                // 列表项也只是摘要，入队前要逐篇取详情。pawchive 的列表项本身就是全的，直接用
+                var artist = await FanboxSource.GetArtistAsync(_account, _artistId) ?? new PawchiveArtist
+                {
+                    Id = _artistId, Service = FanboxSource.ServiceOf(_account),
+                    Name = _artistName, PublicId = _publicId,
+                };
+                var posts = await FanboxSource.ResolveForEnqueueAsync(_account, _artistId, wanted, _posts);
+                result = posts.Count == 0
+                    ? new FanboxEnqueueResult { Error = I18n.Tr("未找到选中的作品") }
+                    : await EnqueueAsAccountAsync(artist, posts, targetFolder, targetLib);
+            }
+            finally
+            {
+                if (button != null)
+                {
+                    button.Content = original;
+                    button.IsEnabled = true;
+                }
+                _detailBusy = false;
+            }
+
+            if (!result.Ok)
+            {
+                UpdateSelectInfo();
+                DetailDownloadChanged?.Invoke();
+                InAppDialog.Warn(this, result.Error ?? I18n.Tr("加入下载失败"), I18n.Tr("提示"));
+                return;
+            }
+
+            // 卡片按原样重建、只改状态：角标（☁ 网盘 / 🔒）都要带上，否则入队后角标会消失
+            for (var i = 0; i < _cards.Count; i++)
+            {
+                var old = _cards[i];
+                if (!wanted.Contains(old.Id))
+                    continue;
+                _cards[i] = new FanboxCardItem
+                {
+                    Kind = old.Kind,
+                    Id = old.Id, Title = old.Title, ThumbUrl = old.ThumbUrl,
+                    TagText = old.TagText, MetaText = old.MetaText,
+                    Locked = old.Locked, LockText = old.LockText,
+                    State = "下载中", Selectable = false,
+                    Thumb = old.Thumb,
+                };
+            }
+            // 正停在被入队作品的详情页时，搜索栏那颗「下载」同步转为禁用的状态按钮
+            if (_level == "detail" && wanted.Contains(_detailPostId))
+                _detailState = "下载中";
             DetailDownloadChanged?.Invoke();
+            UpdateSelectInfo();
+            InAppDialog.Info(this,
+                I18n.Format(I18n.Tr("已加入下载：{posts} 篇作品 / {files} 个文件"),
+                    ("posts", result.PostCount), ("files", result.FileCount)) +
+                (result.Skipped > 0
+                    ? I18n.Format(I18n.Tr("，跳过 {n} 篇"), ("n", result.Skipped))
+                    : ""),
+                I18n.Tr("提示"));
         }
-        UpdateSelectInfo();
-        InAppDialog.Info(this,
-            I18n.Format(I18n.Tr("已加入下载：{posts} 篇作品 / {files} 个文件"),
-                ("posts", result.PostCount), ("files", result.FileCount)) +
-            (result.Skipped > 0
-                ? I18n.Format(I18n.Tr("，跳过 {n} 篇"), ("n", result.Skipped))
-                : ""),
-            I18n.Tr("提示"));
+        finally
+        {
+            _enqueuing = false;
+        }
     }
 
     // ---------- 作家监控（有新作品自动下载） ----------
     //
-    // 监控列表、轮询间隔与总开关都在一级导航「作家监控」（WatchPage），
-    // 本视图只留两处：作家主页选择条上的「+ 监控作家 / ✓ 已监控」，以及设置页「打开主页」回跳到这里。
+    // 监控列表、轮询间隔与总开关都在一级导航「作品监控 → Pawchive」（WatchPage），
+    // 本视图只留两处：作家主页选择条上的「+ 监控作家 / ✓ 已监控」，以及监控卡「打开主页」回跳到这里。
     // 数据与轮询都在 FanboxWatchService。
 
-    /// <summary>由设置页的监控卡「打开主页」经宿主转来：直接进这位作家的作品网格。</summary>
+    /// <summary>由作品监控页的监控卡「打开主页」经宿主转来：直接进这位作家的作品网格。</summary>
     public void OpenArtist(string artistId, string artistName) =>
         _ = OpenArtistAsync(artistId, artistName, "", fromArtists: false);
 
@@ -991,7 +1142,7 @@ public partial class FanboxSearchView : UserControl
         if (_watched)
         {
             if (!InAppDialog.Confirm(this,
-                    I18n.Format(I18n.Tr("不再监控「{name}」？已经下载的作品不受影响。"), ("name", who)),
+                    I18n.Format(I18n.Tr("不再监控「{name}」？\n已经下载的作品不受影响。"), ("name", who)),
                     I18n.Tr("确认"), danger: true))
                 return;
             FanboxWatchService.Remove(_artistId);
@@ -1004,40 +1155,37 @@ public partial class FanboxSearchView : UserControl
         string? targetFolder = null, targetLib = null;
         if (AppConfig.ReadMediaLibs().Count > 0)
         {
-            var dialog = new DownTargetDialog();
+            var dialog = new DownTargetDialog(label: who);
             if (!dialog.Show(Window.GetWindow(this)))
                 return;
             targetFolder = dialog.SelectedFolder;
             targetLib = dialog.SelectedLib;
         }
 
-        // 现有作品下不下。Web 端是两选一的 confirm（取消即「只要新作品」），
-        // 桌面端多一个 Esc 关闭态，按本程序的一贯约定当作取消整个操作。
-        var choice = InAppDialog.Choose(this,
-            I18n.Format(I18n.Tr("监控「{name}」。这位作家站上已有的作品要一并下载吗？"), ("name", who)) + "\n\n" +
-            I18n.Tr("「全部下载」＝把现有作品也加入下载队列（数量可能很多）") + "\n" +
-            I18n.Tr("「只要新作品」＝从现在起，只下载今后新发布的作品"),
-            I18n.Tr("添加监控"),
-            [I18n.Tr("全部下载"), I18n.Tr("只要新作品")], out _);
-        if (choice < 0)
+        // 现有作品下不下：两张选项卡片（同 Web uiChoice，「只要新作品」在前）；Esc / 点空白 = 取消整个操作
+        var how = InAppDialog.Pick(this, I18n.Tr("添加监控"),
+            I18n.Format(I18n.Tr("监控「{name}」，发布新作品时自动下载。这位作家站上已有的作品要一并下载吗？"), ("name", who)),
+            ("new", "🆕", I18n.Tr("只要新作品"), I18n.Tr("从现在起，只下载今后新发布的作品")),
+            ("all", "🗂", I18n.Tr("全部下载"), I18n.Tr("把现有作品也加入下载队列（数量可能很多）")));
+        if (how is null)
             return;
 
+        // 反馈写在被点的按钮上（Web：按钮变「添加中…」），不再用整块遮罩
         WatchToggleButton.IsEnabled = false;
-        LoadingText.Text = I18n.Tr("正在添加监控…");
-        LoadingOverlay.Visibility = Visibility.Visible;
+        WatchToggleButton.Content = I18n.Tr("添加中…");
         var artist = new PawchiveArtist
         {
             Id = _artistId, Service = PawchiveApi.FanboxService,
             Name = _artistName, PublicId = _publicId,
         };
         var (ok, message) = await FanboxWatchService.AddAsync(
-            artist, intervalMin: 0, includeExisting: choice == 0, targetLib, targetFolder);
-        LoadingOverlay.Visibility = Visibility.Collapsed;
+            artist, intervalMin: 0, includeExisting: how == "all", targetLib, targetFolder);
         WatchToggleButton.IsEnabled = true;
 
         if (!ok)
         {
-            InAppDialog.Warn(this, message, I18n.Tr("提示"));
+            UpdateWatchButton();
+            InAppDialog.Warn(this, string.IsNullOrEmpty(message) ? I18n.Tr("添加监控失败") : message, I18n.Tr("提示"));
             return;
         }
         _watched = true;

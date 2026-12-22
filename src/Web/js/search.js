@@ -70,21 +70,21 @@ function renderSearchArea() {
   inp.addEventListener('keydown', e => { if (e.key === 'Enter') runSearchAny(); });
   btn.onclick = runSearchAny;
 
-  // 以下按钮按来源显示：前两个属 DLsite，后两个分属 FANBOX / E-Hentai
+  // 以下按钮按来源显示：autoAll / dlWatch / backList 属 DLsite，其余分属 FANBOX / E-Hentai / Pixiv
   const autoAll = el('button', 'icon-btn', '自动下载：关'); autoAll.id = 'autoAllBtn'; autoAll.style.display = 'none';
   autoAll.title = '开启后自动检测网盘并加入下载，无需逐个点击';
   autoAll.onclick = () => toggleAutoAll(autoAll);
   // 社团监控：仅社团（RG）网格显示（目录列表不是社团，无从监控）；列表与间隔在「作品监控 → DLsite」里管
   const dlWatch = el('button', 'icon-btn'); dlWatch.id = 'dlWatchBtn'; dlWatch.style.display = 'none';
   dlWatch.onclick = dlToggleWatch;
-  const backList = el('button', 'icon-btn', '返回作品列表'); backList.id = 'backListBtn'; backList.style.display = 'none'; backList.onclick = goBackToMaker;
-  // FANBOX 详情页的「下载」：常驻工具栏，排在 查询 与 返回 之间（详情页自己不再另起一条操作条）
+  const backList = el('button', 'icon-btn', '返回'); backList.id = 'backListBtn'; backList.style.display = 'none'; backList.onclick = goBackToMaker;
+  // FANBOX 详情页的「下载」：常驻工具栏，排在「查询」之后（详情页自己不再另起一条操作条；返回在最左）
   const fbDl = el('button', 'icon-btn primary', '下载'); fbDl.id = 'fbDlPostBtn'; fbDl.style.display = 'none';
   fbDl.onclick = fbDownloadDetail;
   const fbBack = el('button', 'icon-btn', '返回'); fbBack.id = 'fbBackBtn'; fbBack.style.display = 'none'; fbBack.onclick = fbGoBackToArtists;
-  // FANBOX 作家监控没有工具栏入口：列表与间隔在「系统设置 → FANBOX 作家监控」里管，
+  // FANBOX 作家监控没有工具栏入口：列表与间隔在「作品监控 → Pawchive」里管，
   // 这里只保留作家主页选择条上的「+ 监控作家」（加监控本就要先选到作家）
-  const ehBack = el('button', 'icon-btn', '返回搜索结果'); ehBack.id = 'ehBackBtn'; ehBack.style.display = 'none'; ehBack.onclick = ehGoBackToList;
+  const ehBack = el('button', 'icon-btn', '返回'); ehBack.id = 'ehBackBtn'; ehBack.style.display = 'none'; ehBack.onclick = ehGoBackToList;
   // E-Hentai 详情页的「下载 / 打开」：同样常驻工具栏，详情页自己不另起操作条
   const ehDl = el('button', 'icon-btn primary', '下载'); ehDl.id = 'ehDlPostBtn'; ehDl.style.display = 'none';
   ehDl.onclick = ehDownloadDetail;
@@ -142,8 +142,10 @@ function applySearchSource() {
   const px = $('pxResult'); if (px) px.style.display = pxOn ? '' : 'none';
   $('count').textContent = '';
   // 工具栏按钮按来源归位：先全部收起，再只恢复当前来源该有的
-  const autoAll = $('autoAllBtn'); if (autoAll) autoAll.style.display = (dl && makerState) ? '' : 'none';
-  syncDlWatchBtn(dl && makerState && $('makerPane') && $('makerPane').style.display !== 'none');
+  // 「自动下载」「监控社团」只属社团网格：正看着帖子列表（makerPane 收起）时不显示
+  const onMakerGrid = !!(dl && makerState && $('makerPane') && $('makerPane').style.display !== 'none');
+  const autoAll = $('autoAllBtn'); if (autoAll) autoAll.style.display = onMakerGrid ? '' : 'none';
+  syncDlWatchBtn(onMakerGrid);
   const backList = $('backListBtn'); if (backList) backList.style.display = 'none';
   const fbBack = $('fbBackBtn'); if (fbBack) fbBack.style.display = 'none';
   const fbDl = $('fbDlPostBtn'); if (fbDl) fbDl.style.display = 'none';
@@ -168,13 +170,13 @@ function runSearchAny() {
 }
 function showMakerPane() { $('makerPane').style.display = ''; $('workPane').style.display = 'none'; const b = $('backListBtn'); if (b) b.style.display = 'none'; const a = $('autoAllBtn'); if (a) a.style.display = makerState ? '' : 'none'; syncDlWatchBtn(!!makerState); }
 function showWorkPane() { $('makerPane').style.display = 'none'; $('workPane').style.display = ''; const a = $('autoAllBtn'); if (a) a.style.display = 'none'; syncDlWatchBtn(false); }
-// 工具栏"返回作品列表/社团作品"按钮：仅从社团/目录列表点进作品时显示（无箭头）
+// 工具栏「返回」按钮（回社团 / 目录网格）：仅从社团/目录列表点进作品时显示（无箭头；文案各来源统一写「返回」）
 function updateBackListBtn() {
   const b = $('backListBtn'); if (!b) return;
-  if (makerReturnId) { b.textContent = (makerState && makerState.catalogUrl) ? '返回作品列表' : '返回社团作品'; b.style.display = ''; }
-  else b.style.display = 'none';
+  b.style.display = makerReturnId ? '' : 'none';
 }
 function goBackToMaker() {
+  makerReturnId = null;   // 已回到网格：否则切走来源再切回，网格上又会冒出「返回」
   showMakerPane();
   if (makerState) {
     $('count').textContent = makerState.countText || '';
@@ -220,7 +222,7 @@ let workGen = 0;
 async function runWorkSearch(id) {
   const gen = ++workGen;
   showWorkPane();
-  updateBackListBtn();   // 工具栏"返回作品列表"按钮据 makerReturnId 显示/隐藏
+  updateBackListBtn();   // 工具栏「返回」按钮据 makerReturnId 显示/隐藏
   const box = $('workPane'); box.innerHTML = '<div class="empty"><span class="spin"></span> 正在查询…</div>';
   let d;
   try { d = await api('/api/search?id=' + enc(id)); } catch (e) { if (gen === workGen && e.message !== 'unauth') showLoadFailed(box); return; }
@@ -231,6 +233,8 @@ async function runWorkSearch(id) {
     if (makerReturnId) goBackToMaker(); else box.innerHTML = '';
     return;
   }
+  // 音声(SOU)且优先 asmr.one、asmr.one 也有这部作品：服务端已跳过 AS 论坛搜索，只画 asmr.one 直链下载横幅
+  if (d.asmr) { box.innerHTML = ''; $('count').textContent = ''; box.appendChild(asmrBanner(id, !!d.asmr.account)); return; }
   if (!d.results.length) { showEmpty('无匹配数据'); return; }
   box.innerHTML = '';
   $('count').textContent = '';
@@ -358,6 +362,45 @@ async function combineDownload(id, post, btn) {
   }
 }
 
+// asmr.one 直链下载横幅（对齐桌面端 SearchPage 的 AsmrBanner）：标题 + 说明 · 状态 · 「asmr.one 下载」。
+// account=false：asmr 账号未在桌面端配置（服务端跳过了可用性检查），点下载时提示去配置
+function asmrBanner(id, account) {
+  const c = el('div', 'host');
+  c.appendChild(el('div')).append(el('div', 'hn', 'asmr.one 直链下载'), el('div', 'hc', '该作品为音声(SOU)，可直接从 asmr.one 下载'));
+  const st = el('div', 'hs');
+  const btn = el('button', 'icon-btn primary', 'asmr.one 下载');
+  btn.onclick = () => once('asmr:' + id, async () => {
+    if (!account) { await uiAlert('请先在桌面端「系统设置 → ASMR.ONE」填写账号'); return; }
+    let lib = '', folder = '';
+    const t = await api('/api/downtargets');
+    if (t.libs && t.libs.length) {
+      const target = await pickTarget(t.libs, id);
+      if (!target) return;   // 取消选库
+      lib = target.lib; folder = target.folder;
+    }
+    btn.disabled = true;
+    st.textContent = '入队中…'; st.style.color = 'var(--muted)';
+    let r;
+    try { r = await apiPost('/api/asmr/enqueue', { id, lib, folder }); }
+    catch (e) { st.textContent = ''; btn.disabled = false; return; }
+    if (r.ok) {
+      st.textContent = `已加入下载：${r.files} 个文件`; st.style.color = 'var(--accent)';   // 保持禁用，避免重复入队
+      // 若从社团网格进入：同步该作品卡片角标为「待下载」并启动与下载列表的状态同步
+      if (makerState && makerState.cards[id]) {
+        const b = makerState.cards[id];
+        b.dataset.dl = '1'; b.textContent = '待下载'; b.style.background = 'rgba(0,0,0,.72)'; b.style.color = '#facc15';
+        const mc = b.closest('.card'); if (mc) mc.classList.add('dim');
+        startMakerDownPoll();
+      }
+    } else {
+      st.textContent = r.error || '入队失败'; st.style.color = '#f87171';
+      btn.disabled = false;
+    }
+  });
+  c.append(st, btn);
+  return c;
+}
+
 // 社团（RG）/ 目录列表（DLsite 链接）搜索：作品缩略图网格 + 下拉到底自动加载下一页
 let makerState = null, makerReturnId = null;
 // src: { id } 走社团接口，{ catalogUrl } 走目录列表接口；两者共用同一作品网格与 AS 扫描
@@ -412,6 +455,7 @@ async function loadMakerPage() {
     const cov = el('div', 'cover');
     if (w.thumb) { const img = el('img'); img.loading = 'lazy'; img.src = '/api/thumb?url=' + enc(w.thumb); cov.appendChild(img); }
     cov.appendChild(el('div', 'badge rj', w.id));
+    if (w.type) cov.appendChild(el('div', 'badge type', w.type));   // 作品类型（右上角，👎 排在它下面）
     let badge;
     if (inLib) { badge = el('div', 'badge lib', w.state); }
     else if (downloading) { badge = el('div', 'badge as', '下载中'); badge.style.color = '#60a5fa'; badge.dataset.dl = '1'; hasDownloading = true; }
@@ -419,9 +463,9 @@ async function loadMakerPage() {
     else { badge = el('div', 'badge as', '待扫描'); s.scanQueue.push(w.id); }
     cov.appendChild(badge);
     s.cards[w.id] = badge;
-    // 不喜欢按钮（图片右下角）：仅对需要 / 已跳过 AS 搜索的作品显示（在库/下载中的作品本就无需搜索，不再叠加）
+    // 不喜欢按钮（图片右上角，有类型角标时排在角标下面）：仅对需要 / 已跳过 AS 搜索的作品显示（在库/下载中的作品本就无需搜索，不再叠加）
     if (!inLib && !downloading) {
-      const dbtn = el('button', 'dislike' + (disliked ? ' on' : '')); dbtn.textContent = '👎';
+      const dbtn = el('button', 'dislike' + (disliked ? ' on' : '') + (w.type ? ' below-type' : '')); dbtn.textContent = '👎';
       dbtn.title = disliked ? '取消不喜欢' : '不喜欢（以后跳过 AS 搜索）';
       dbtn.onclick = async (ev) => {
         ev.stopPropagation();
@@ -732,7 +776,14 @@ async function enqueueNow(id, urls, card, st) {
 function pickTarget(libs, label) {
   return new Promise(resolve => {
     const ov = $('picker'), box = $('pickerBox');
-    const close = (v) => { ov.classList.remove('show'); box.classList.remove('pk-wide'); resolve(v); };
+    // 与其它弹窗一致：Esc 或点遮罩即取消（resolve null）
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(null); } };
+    const onOv = (e) => { if (e.target === ov) close(null); };
+    const close = (v) => {
+      ov.classList.remove('show'); box.classList.remove('pk-wide');
+      document.removeEventListener('keydown', onKey); ov.removeEventListener('click', onOv);
+      resolve(v);
+    };
     function libPage() {
       box.classList.add('pk-wide');   // 卡片网格需要更宽的对话框
       box.innerHTML = ''; box.appendChild(el('h3', null, label ? `将「${label}」下载到哪个媒体库` : '选择下载到哪个媒体库'));
@@ -754,6 +805,8 @@ function pickTarget(libs, label) {
       l.folders.forEach(f => { const b = el('button', 'icon-btn', f); b.style.cssText = 'display:block;width:100%;text-align:left;margin-top:8px;word-break:break-all'; b.onclick = () => close({ lib: l.name, folder: f }); box.appendChild(b); });
       const bk = el('button', 'icon-btn', '← 返回'); bk.style.cssText = 'display:block;width:100%;margin-top:16px'; bk.onclick = libPage; box.appendChild(bk);
     }
-    libPage(); ov.classList.add('show');
+    libPage();
+    document.addEventListener('keydown', onKey); ov.addEventListener('click', onOv);
+    ov.classList.add('show');
   });
 }

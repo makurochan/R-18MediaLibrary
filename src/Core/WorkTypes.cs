@@ -31,6 +31,19 @@ public static class WorkTypes
         return "其他";
     }
 
+    /// <summary>
+    /// 作品卡上显示的类型名：已收录的代码用中文名，未收录的用站点给的原名（如「シミュレーション」），
+    /// 都没有返回空串（不显示角标，而不是一律写「其他」）。
+    /// </summary>
+    public static string LabelFor(string? code, string? siteLabel)
+    {
+        if (!string.IsNullOrEmpty(code))
+            foreach (var (c, name) in Known)
+                if (string.Equals(c, code, System.StringComparison.OrdinalIgnoreCase))
+                    return name;
+        return siteLabel?.Trim() ?? "";
+    }
+
     /// <summary>该类型当前是否支持 asmr.one 直链（目前仅 SOU）。</summary>
     public static bool SupportsAsmr(string code) =>
         string.Equals(code, "SOU", System.StringComparison.OrdinalIgnoreCase);

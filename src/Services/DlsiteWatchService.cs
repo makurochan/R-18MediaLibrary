@@ -30,6 +30,8 @@ public class DlsiteWatch
     /// <summary>累计自动入队的作品数。</summary>
     public int Downloaded { get; init; }
     public string AddTime { get; init; } = "";
+    /// <summary>筛选条件：新作品符合才自动下载（<see cref="DlsiteWatchFilter.Empty"/> = 不限）。</summary>
+    public DlsiteWatchFilter Filter { get; init; } = DlsiteWatchFilter.Empty;
 
     /// <summary>界面上称呼这个社团用的名字（没抓到名字时退回社团号）。</summary>
     public string Display => MakerName.Length > 0 ? MakerName : MakerId;
@@ -48,6 +50,8 @@ public class DlsiteWatch
 ///     「全部下载」带进来的已有作品（backfill）只找一次，找不到就记 nosource，不反复骚扰论坛。
 /// (3) 作品列表任何一页没取到都整轮作废、不记任何作品——只记了半份，没看到的老作品下一轮会被当成新作品下回来。
 /// (4) 入队前用 DL API 核对作品真属于这个社团（社团页上可能混着别家的推荐作品），不是就记 done 跳过。
+/// (5) 筛选（<see cref="DlsiteWatchFilter"/>）在找源之前判：不符合的记 filtered，不去搜论坛。判不了（DL API / 作品页没取到）
+///     按出错处理、下一轮再判，不能当成不符合——否则一次断网就把新作品永久筛掉。改筛选条件时 filtered 全部放回 pending 重判。
 /// </summary>
 public static class DlsiteWatchService
 {
@@ -79,6 +83,7 @@ public static class DlsiteWatchService
     private const string StateDone = "done";
     private const string StateNoSource = "nosource";
     private const string StateExpired = "expired";
+    private const string StateFiltered = "filtered";
 
     private static readonly object Sync = new();
     private static CancellationTokenSource? _cts;
@@ -87,7 +92,7 @@ public static class DlsiteWatchService
 
     private const string Columns =
         "\"maker_id\", \"maker_name\", \"interval_min\", \"enabled\", \"last_check\", " +
-        "\"target_lib\", \"target_folder\", \"last_result\", \"downloaded\", \"add_time\", \"kind\"";
+        "\"target_lib\", \"target_folder\", \"last_result\", \"downloaded\", \"add_time\", \"kind\", \"filter\"";
 
     // ---------- 查询 ----------
 
@@ -165,20 +170,21 @@ public static class DlsiteWatchService
     /// 添加（或覆盖）一条监控。input 可以是社团号 / 社团链接（监控该社团），或 DLsite 列表页链接（搜索、排行、分类等，监控该页出现的新作品）。
     /// 先把现有的作品列表整份抓下来：includeExisting=false 时全部记为 base（只管今后的新作品），true 时记为 backfill（首轮各找一次源）。
     /// 列表抓不全就不建——宁可让用户重试，也好过把没抓到的老作品当成新作品。
+    /// filter 为 null 时沿用已有监控的筛选（新建则不限）；首轮 backfill 也按它筛。
     /// </summary>
     public static Task<(bool Ok, string Message)> AddAsync(
-        string input, int intervalMin, bool includeExisting, string? lib, string? folder)
+        string input, int intervalMin, bool includeExisting, string? lib, string? folder, DlsiteWatchFilter? filter = null)
     {
         var (kind, id) = DlsiteApi.ParseSearchInput(input);
         if (kind == SearchKind.Maker)
-            return AddMakerAsync(id, intervalMin, includeExisting, lib, folder);
+            return AddMakerAsync(id, intervalMin, includeExisting, lib, folder, filter);
         if (kind == SearchKind.Catalog && IsDlsiteUrl(id))
-            return AddUrlAsync(id, intervalMin, includeExisting, lib, folder);
+            return AddUrlAsync(id, intervalMin, includeExisting, lib, folder, filter);
         return Task.FromResult((false, "请输入社团号（RG 开头）、社团链接，或 DLsite 列表页链接"));
     }
 
     private static async Task<(bool Ok, string Message)> AddMakerAsync(
-        string makerId, int intervalMin, bool includeExisting, string? lib, string? folder)
+        string makerId, int intervalMin, bool includeExisting, string? lib, string? folder, DlsiteWatchFilter? filter)
     {
         var works = await ListAllAsync(makerId, CancellationToken.None);
         if (works is null)
@@ -195,39 +201,42 @@ public static class DlsiteWatchService
                 name = data.MakerName;
         }
 
-        var message = StoreWatch(makerId, KindMaker, name, works, intervalMin, includeExisting, lib, folder);
+        var message = StoreWatch(makerId, KindMaker, name, works, intervalMin, includeExisting, lib, folder, filter);
         _ = DlsiteMakerIcon.EnsureAsync(makerId);   // 被监控的社团未必有作品入库，头像要单独查
         return (true, message);
     }
 
     private static async Task<(bool Ok, string Message)> AddUrlAsync(
-        string url, int intervalMin, bool includeExisting, string? lib, string? folder)
+        string url, int intervalMin, bool includeExisting, string? lib, string? folder, DlsiteWatchFilter? filter)
     {
         var works = await ListUrlAllAsync(url, CancellationToken.None);
         if (works is null)
             return (false, "获取该列表页的作品失败（页面没有作品或 DLsite 无响应），请确认链接后重试");
 
-        var message = StoreWatch(url, KindUrl, url, works, intervalMin, includeExisting, lib, folder);
+        var message = StoreWatch(url, KindUrl, url, works, intervalMin, includeExisting, lib, folder, filter);
         return (true, message);
     }
 
     /// <summary>写入（或覆盖）一条监控并重新定基线：现有作品按 includeExisting 记为 base / backfill，之后只找新的。返回给界面的提示文案。</summary>
     private static string StoreWatch(
-        string key, string kind, string name, List<string> works, int intervalMin, bool includeExisting, string? lib, string? folder)
+        string key, string kind, string name, List<string> works, int intervalMin, bool includeExisting, string? lib, string? folder,
+        DlsiteWatchFilter? filter)
     {
         var interval = NormalizeInterval(intervalMin);
         var existing = Get(key);
+        filter ??= existing?.Filter ?? DlsiteWatchFilter.Empty;
         var now = Now();
         Db.Execute(
             $"INSERT INTO \"dlsite_watch\" ({Columns}) VALUES " +
-            "(@m, @n, @iv, '1', '', @lib, @folder, '', @dl, @time, @k) " +
+            "(@m, @n, @iv, '1', '', @lib, @folder, '', @dl, @time, @k, @f) " +
             "ON CONFLICT(\"maker_id\") DO UPDATE SET " +
             "\"maker_name\" = excluded.\"maker_name\", \"interval_min\" = excluded.\"interval_min\", " +
             "\"enabled\" = '1', \"target_lib\" = excluded.\"target_lib\", " +
-            "\"target_folder\" = excluded.\"target_folder\", \"kind\" = excluded.\"kind\"",
+            "\"target_folder\" = excluded.\"target_folder\", \"kind\" = excluded.\"kind\", " +
+            "\"filter\" = excluded.\"filter\"",
             ("@m", key), ("@n", name), ("@iv", interval),
             ("@lib", lib ?? ""), ("@folder", folder ?? ""),
-            ("@dl", existing?.Downloaded ?? 0), ("@time", now), ("@k", kind));
+            ("@dl", existing?.Downloaded ?? 0), ("@time", now), ("@k", kind), ("@f", filter.ToJson()));
 
         // 重新添加即重新定基线：以前记过的作品状态一并作废。删旧 + 记新放在同一个事务里（几百件作品逐条提交太慢，
         // 中途失败也不会留下「旧的删了、新的只记一半」——那样没记上的老作品下一轮会被当成新作品）
@@ -240,7 +249,8 @@ public static class DlsiteWatchService
         Db.ExecuteAll(statements);
 
         Logger.Info($"DLsite 监控已添加：{(name.Length > 0 ? name : key)}" +
-            $"（现有 {works.Count} 件作品，每 {interval} 分钟检查一次{(includeExisting ? "，含现有作品" : "")}）");
+            $"（现有 {works.Count} 件作品，每 {interval} 分钟检查一次{(includeExisting ? "，含现有作品" : "")}" +
+            $"{(filter.IsEmpty ? "" : "，筛选：" + filter.Summary())}）");
         Start();
         Kick();
         return includeExisting
@@ -271,6 +281,24 @@ public static class DlsiteWatchService
     {
         Db.Execute("UPDATE \"dlsite_watch\" SET \"interval_min\" = @iv WHERE \"maker_id\" = @m",
             ("@iv", NormalizeInterval(intervalMin)), ("@m", makerId));
+        Kick();
+    }
+
+    /// <summary>
+    /// 改筛选条件：之前被筛掉的作品全部放回 pending、清掉重找时间，下一轮按新条件重判
+    /// （超过 <see cref="PendingDays"/> 天的会照常作废，不会把很久以前的作品翻出来下）。
+    /// </summary>
+    public static void SetFilter(string makerId, DlsiteWatchFilter filter)
+    {
+        Db.ExecuteAll(
+        [
+            ("UPDATE \"dlsite_watch\" SET \"filter\" = @f WHERE \"maker_id\" = @m",
+                [("@f", filter.ToJson()), ("@m", makerId)]),
+            ("UPDATE \"dlsite_watch_works\" SET \"state\" = @p, \"last_try\" = '' " +
+             "WHERE \"maker_id\" = @m AND \"state\" = @x",
+                [("@p", StatePending), ("@m", makerId), ("@x", StateFiltered)]),
+        ]);
+        Logger.Info($"DLsite 监控 {makerId} 的筛选改为：{filter.Summary()}");
         Kick();
     }
 
@@ -409,7 +437,7 @@ public static class DlsiteWatchService
             "WHERE \"maker_id\" = @m AND \"state\" IN (@p, @b) ORDER BY \"work_id\"",
             ("@m", w.MakerId), ("@p", StatePending), ("@b", StateBackfill)) ?? [];
 
-        int queued = 0, waiting = 0, expired = 0;
+        int queued = 0, waiting = 0, expired = 0, filtered = 0;
         var searched = false;
         for (var i = 0; i < todo.Count; i++)
         {
@@ -445,6 +473,10 @@ public static class DlsiteWatchService
                 case Outcome.Skip:
                     SetWorkState(w.MakerId, id, StateDone, Now());
                     break;
+                case Outcome.Filtered:
+                    SetWorkState(w.MakerId, id, StateFiltered, Now());
+                    filtered++;
+                    break;
                 case Outcome.NoSource when state == StateBackfill:
                     SetWorkState(w.MakerId, id, StateNoSource, Now());
                     break;
@@ -461,6 +493,8 @@ public static class DlsiteWatchService
         parts.Add(fresh.Count > 0 ? $"新作品 {fresh.Count} 件" : "无新作品");
         if (queued > 0)
             parts.Add($"入队 {queued} 件");
+        if (filtered > 0)
+            parts.Add($"{filtered} 件不符合筛选");
         if (waiting > 0)
             parts.Add($"{waiting} 件等待资源");
         if (expired > 0)
@@ -470,7 +504,7 @@ public static class DlsiteWatchService
             Logger.Info($"DLsite 社团监控 {w.Display}：自动入队 {queued} 件作品");
     }
 
-    private enum Outcome { Queued, Skip, NoSource, Error }
+    private enum Outcome { Queued, Skip, Filtered, NoSource, Error }
 
     /// <summary>
     /// 为一件作品找下载源并入队。已在库 / 队列、被标不喜欢、不属于这个社团的直接 Skip；
@@ -488,6 +522,27 @@ public static class DlsiteWatchService
         if (!w.IsUrl && data != null && data.MakerId.Length > 0
             && !string.Equals(data.MakerId, w.MakerId, StringComparison.OrdinalIgnoreCase))
             return (Outcome.Skip, false);
+
+        // 筛选在找源之前判，不符合的不去搜论坛；判不了就下一轮再判（类注释第 (5) 条）
+        if (!w.Filter.IsEmpty)
+        {
+            if (data == null)
+                return (Outcome.Error, false);
+            List<string>? genres = null;
+            if (w.Filter.NeedsGenres)
+            {
+                var (page, _, _) = await DlsitePage.GetWorkPageAsync(id);
+                ct.ThrowIfCancellationRequested();
+                if (page == null)
+                    return (Outcome.Error, true);
+                genres = page.Genres;
+            }
+            if (w.Filter.Reject(data.WorkType, data.WorkName, genres) is { } why)
+            {
+                Logger.Info($"DLsite 监控 {w.Display}：{id} 不符合筛选（{why}），跳过");
+                return (Outcome.Filtered, genres != null);
+            }
+        }
 
         var isSou = string.Equals(data?.WorkType, "SOU", StringComparison.OrdinalIgnoreCase);
         if (isSou && AppConfig.SouUsesAsmr
@@ -665,5 +720,6 @@ public static class DlsiteWatchService
         Downloaded = r[8] is null ? 0 : Convert.ToInt32(r[8]),
         AddTime = r[9] as string ?? "",
         Kind = r[10] as string is { Length: > 0 } k ? k : KindMaker,
+        Filter = DlsiteWatchFilter.Parse(r[11] as string),
     };
 }

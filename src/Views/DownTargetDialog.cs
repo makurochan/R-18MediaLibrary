@@ -12,8 +12,9 @@ using R18MediaLibrary.Core;
 namespace R18MediaLibrary.Views;
 
 /// <summary>
-/// 下载目标 / 移动目标选择对话框（程序内覆盖层，卡片每行三个）：先选媒体库，多文件夹时再选具体文件夹。
-/// excludeLib 非空时排除该媒体库（移动场景排除当前所在库）。
+/// 下载目标 / 移动目标选择对话框（程序内覆盖层，对齐 Web pickTarget）：媒体库卡片一行最多 5 张（按库数定列数），
+/// 点卡即选；多文件夹的库再进一页选具体文件夹。点遮罩 / Esc / 底部「取消」= 取消。
+/// excludeLib 非空时排除该媒体库（移动场景排除当前所在库）；label 非空时标题为「将「label」下载到哪个媒体库」。
 /// </summary>
 public class DownTargetDialog
 {
@@ -22,6 +23,7 @@ public class DownTargetDialog
 
     private readonly string? _excludeLib;
     private readonly bool _moveMode;
+    private readonly string? _label;
 
     private Action<bool> _close = _ => { };
     private Action _onBottom = () => { };
@@ -29,10 +31,11 @@ public class DownTargetDialog
     private UniformGrid _grid = null!;
     private Button _bottomButton = null!;
 
-    public DownTargetDialog(string? excludeLib = null, bool moveMode = false)
+    public DownTargetDialog(string? excludeLib = null, bool moveMode = false, string? label = null)
     {
         _excludeLib = excludeLib;
         _moveMode = moveMode;
+        _label = string.IsNullOrWhiteSpace(label) ? null : label;
     }
 
     /// <summary>程序内模态显示，返回是否选定了目标（owner 用于定位所属窗口）。</summary>
@@ -111,7 +114,9 @@ public class DownTargetDialog
 
     private void BuildLibPage()
     {
-        _titleText.Text = I18n.Tr(_moveMode ? "选择要移动到的媒体库" : "选择下载到哪个媒体库");
+        _titleText.Text = _moveMode ? I18n.Tr("选择要移动到的媒体库")
+            : _label != null ? I18n.Format(I18n.Tr("将「{name}」下载到哪个媒体库"), ("name", _label))
+            : I18n.Tr("选择下载到哪个媒体库");
         _grid.Children.Clear();
         var hasTarget = false;
         foreach (var lib in AppConfig.ReadMediaLibs())
@@ -126,7 +131,7 @@ public class DownTargetDialog
                 ? I18n.Format(I18n.Tr("{n} 个文件夹"), ("n", folders.Count))
                 : "";
             var libName = lib.Name;
-            _grid.Children.Add(MakeCard(lib.Name, caption, folders.Count > 1 ? null : folders[0], () =>
+            _grid.Children.Add(InAppDialog.PickCard(null, lib.Name, caption, folders.Count > 1 ? null : folders[0], () =>
             {
                 SelectedLib = libName;
                 if (folders.Count == 1)
@@ -176,52 +181,6 @@ public class DownTargetDialog
         }
         _bottomButton.Content = I18n.Tr("← 返回");
         _onBottom = BuildLibPage;
-    }
-
-    /// <summary>单张可点击卡片（Web .pk-card）：居中的库名 + 副标题，悬停描边与底色提亮。</summary>
-    private Border MakeCard(string title, string caption, string? tip, Action onClick)
-    {
-        var baseBrush = new SolidColorBrush(Color.FromArgb(10, 255, 255, 255));
-        var hoverBrush = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255));
-        var line = Res("BorderBrush", Brushes.Gray);
-        var accent = Res("AccentBrush", Brushes.SteelBlue);
-        var card = new Border
-        {
-            Background = baseBrush,
-            BorderBrush = line,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(8, 14, 8, 14),
-            Margin = new Thickness(5),
-            MinHeight = 84,
-            Cursor = Cursors.Hand,
-            ToolTip = tip,
-        };
-        var panel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        panel.Children.Add(new TextBlock
-        {
-            Text = title,
-            FontWeight = FontWeights.Medium,
-            FontSize = 13,
-            Foreground = Res("TextBrush", Brushes.White),
-            TextWrapping = TextWrapping.Wrap,
-            TextAlignment = TextAlignment.Center,
-        });
-        if (caption.Length > 0)
-            panel.Children.Add(new TextBlock
-            {
-                Text = caption,
-                Foreground = Res("CaptionBrush", Brushes.Gray),
-                FontSize = 11,
-                Margin = new Thickness(0, 6, 0, 0),
-                TextAlignment = TextAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            });
-        card.Child = panel;
-        card.MouseEnter += (_, _) => { card.Background = hoverBrush; card.BorderBrush = accent; };
-        card.MouseLeave += (_, _) => { card.Background = baseBrush; card.BorderBrush = line; };
-        card.MouseLeftButtonUp += (_, _) => onClick();
-        return card;
     }
 
     private static Brush Res(string key, Brush fallback) =>

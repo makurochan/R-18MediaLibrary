@@ -9,7 +9,7 @@ $('search').addEventListener('input', () => {
     const kw = $('search').value.trim();
     if (v === 'detail' || v === 'files') return;
     // 媒体库根 / 库内 / 标签·形式社团页：键入关键字 → 服务端作用域作品搜索；清空 → 恢复原视图
-    if (['libs', 'libview', 'makers'].includes(v)) {
+    if (SCOPED_SEARCH_VIEWS.includes(v)) {
       if (kw) scopedWorkSearch(st, kw, ++searchGen);
       else { searchGen++; render(); }
       return;
@@ -45,12 +45,9 @@ function restoreFromHash() {
   if (p.key === 'download') { restoreDownload(p); return; }
   if (p.key === 'watch') { watchTab = p.tab; selectSection('watch'); return; }
   if (!p.root) { selectSection(p.key); return; }
-  section = p.key; stopTimers(); hideVideo(); closeAudio(); closeDrawer();
-  buildTabs();
-  makerSort = 0; workSort = 0;
-  stack = p.stack.length ? p.stack : [{ view: SECTIONS.find(x => x.key === p.key).root, ctx: {} }];
-  $('search').hidden = false; $('search').value = '';
-  history.replaceState({ nav: true, depth: stack.length }, '', encodeHash());
+  selectSection(p.key, true);   // 进分区、复位顶栏（先不画根视图），再换成地址栏里的层级
+  if (p.stack.length) stack = p.stack;
+  rebuildCardHistory();   // 每层补一项历史：深链接打开后「← 返回」逐级退，而不是直接离开网页
   render();
 }
 // 恢复作品搜索分区：进入分区（同步建好 #srcSel / #sId）后切到对应来源，填回查询词并复跑一次
@@ -74,6 +71,6 @@ function restoreDownload(p) {
   if (p.dl !== 'downloaded') return;
   dlView = 'downloaded';
   renderDownloadArea();
-  history.replaceState({ nav: true, dl: 'downloaded' }, '', encodeDlHash());
+  history.pushState({ nav: true, dl: 'downloaded' }, '', encodeDlHash());   // 同 navDl 压一层：返回手势回下载列表
 }
 boot();

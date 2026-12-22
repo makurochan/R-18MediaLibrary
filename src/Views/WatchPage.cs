@@ -14,7 +14,7 @@ namespace R18MediaLibrary.Views;
 
 /// <summary>
 /// 作品监控（一级导航「⏱ 作品监控」，对齐 Web watch.js 的 renderWatchPage；2026-10-29 由「作家监控」改名）。
-/// 页顶工具栏最前是二级导航，按来源分成两页：
+/// 页顶工具栏最前是二级导航（连体分段按钮，同 Web .seg），按来源分成三页：
 /// - Pawchive（作家监控）：总开关 / 立即检查全部 / 默认间隔，其下一位作家一张小卡（轮询间隔 / 立即检查 / 暂停 / 打开主页 / 删除）。
 ///   数据与轮询在 <see cref="FanboxWatchService"/>；添加监控的入口仍在 作品搜索 → Pawchive 的作家主页（「+ 监控作家」）。
 /// - Pixiv（收藏监控）：总开关 / 立即检查全部 / 默认间隔 / 入队间隔，其下每个已登录的 pixiv 账号一张卡，
@@ -98,7 +98,8 @@ public class WatchPage : UserControl
         {
             _grid = new ResponsiveWrapPanel
             {
-                MinItemWidth = 280, ItemGap = 10, ItemAspect = 0, ExtraHeight = CardHeight,
+                // DLsite 卡多一行筛选条件
+                MinItemWidth = 280, ItemGap = 10, ItemAspect = 0, ExtraHeight = CardHeight + (_tab == TabDlsite ? 30 : 0),
                 Margin = new Thickness(0, 8, 0, 0),
             };
             _cardsPanel.Children.Add(_grid);
@@ -202,11 +203,24 @@ public class WatchPage : UserControl
     /// <summary>工具栏骨架：二级导航在最前，? 使用帮助靠右（Web 工具栏末尾的 helpButton）。</summary>
     private DockPanel WrapBar(StackPanel controls, string helpTopic)
     {
+        // 二级导航 = Web watchTabs 的 .seg：三颗按钮无缝相连（相邻叠掉一道描边）、两端圆角，选中项填充强调色
         var tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 8, 0) };
-        foreach (var (key, label) in new[] { (TabFanbox, "Pawchive"), (TabPixiv, "Pixiv"), (TabDlsite, "DLsite") })
+        var segs = new[] { (TabFanbox, "Pawchive"), (TabPixiv, "Pixiv"), (TabDlsite, "DLsite") };
+        for (var i = 0; i < segs.Length; i++)
         {
-            var b = new Button { Content = label, Margin = new Thickness(0, 0, 2, 0) };
+            var (key, label) = segs[i];
+            var first = i == 0;
+            var last = i == segs.Length - 1;
+            var b = new Button
+            {
+                Content = label,
+                Style = Res<Style>("SegButton"),
+                Tag = new CornerRadius(first ? 8 : 0, last ? 8 : 0, last ? 8 : 0, first ? 8 : 0),
+                Margin = new Thickness(first ? 0 : -1, 0, 0, 0),
+            };
             ApplyToggleState(b, _tab == key);
+            if (_tab == key)
+                Panel.SetZIndex(b, 1);   // 选中项的描边压在邻居上面（Web .seg > .on 的 z-index）
             b.Click += (_, _) =>
             {
                 if (_tab == key)
@@ -299,19 +313,42 @@ public class WatchPage : UserControl
     private UIElement WithDlsiteAddRow(bool any)
     {
         var panel = new StackPanel();
-        panel.Children.Add(BuildDlsiteBar(any));
+        // Web 是两条叠起来的工具栏（状态栏 + 添加栏），这里同样在两条之间画一道下边线
+        panel.Children.Add(new Border
+        {
+            BorderBrush = Res<Brush>("BorderBrush"), BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(0, 0, 0, 8), Margin = new Thickness(0, 0, 0, 8),
+            Child = BuildDlsiteBar(any),
+        });
 
-        // 社团号 / 社团链接 / DLsite 列表页链接（搜索、排行、分类等）；连现有作品一起下是可选的
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+        // 社团号 / 社团链接 / DLsite 列表页链接（搜索、排行、分类等）；连现有作品一起下是可选的。
+        // 输入框随宽度伸缩（Web input.grow），Tag 即占位文字（主题 TextBox 的水印）
+        var row = new DockPanel();
         var input = new TextBox
         {
-            Width = 420, Margin = new Thickness(0, 0, 8, 0),
-            ToolTip = I18n.Tr("社团号（RG…）、社团链接，或 DLsite 列表页链接"),
+            Margin = new Thickness(0, 0, 8, 0), VerticalContentAlignment = VerticalAlignment.Center,
+            Tag = I18n.Tr("社团号（RG…）、社团链接，或 DLsite 列表页链接"),
         };
         var backfill = new CheckBox
         {
             Content = I18n.Tr("连现有作品一起下载"), VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 0),
+        };
+        // 添加前就能定筛选（同 Web addFilterBtn）：选了「连现有作品一起下载」时首轮也按它筛
+        DlsiteWatchFilter? addFilter = null;
+        var filterButton = new Button
+        {
+            Content = I18n.Tr("筛选：不限"), Margin = new Thickness(0, 0, 8, 0),
+            ToolTip = I18n.Tr("只自动下载符合条件的作品（作品形式 / 标题关键词 / 标签）"),
+        };
+        ApplyToggleState(filterButton, false);
+        filterButton.Click += (_, _) =>
+        {
+            if (EditDlsiteFilter(addFilter ?? DlsiteWatchFilter.Empty) is not { } f)
+                return;
+            addFilter = f.IsEmpty ? null : f;
+            filterButton.Content = addFilter != null ? I18n.Tr("筛选：已设") : I18n.Tr("筛选：不限");
+            ApplyToggleState(filterButton, addFilter != null);
         };
         var add = new Button { Content = I18n.Tr("+ 添加监控"), Style = (Style)FindResource("AccentButton") };
         add.Click += async (_, _) =>
@@ -320,7 +357,7 @@ public class WatchPage : UserControl
             if (text.Length == 0)
                 return;
             add.IsEnabled = false;
-            var (ok, message) = await DlsiteWatchService.AddAsync(text, 0, backfill.IsChecked == true, null, null);
+            var (ok, message) = await DlsiteWatchService.AddAsync(text, 0, backfill.IsChecked == true, null, null, addFilter);
             add.IsEnabled = true;
             if (!ok)
             {
@@ -336,9 +373,13 @@ public class WatchPage : UserControl
             if (e.Key == System.Windows.Input.Key.Enter)
                 add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         };
-        row.Children.Add(input);
-        row.Children.Add(backfill);
+        DockPanel.SetDock(add, Dock.Right);
+        DockPanel.SetDock(backfill, Dock.Right);
+        DockPanel.SetDock(filterButton, Dock.Right);
         row.Children.Add(add);
+        row.Children.Add(backfill);
+        row.Children.Add(filterButton);
+        row.Children.Add(input);   // 最后一个子元素填满剩余宽度
         panel.Children.Add(row);
         return panel;
     }
@@ -420,7 +461,7 @@ public class WatchPage : UserControl
             (I18n.Tr("删除"), () =>
             {
                 if (!InAppDialog.Confirm(this,
-                        I18n.Format(I18n.Tr("不再监控「{name}」？已经下载的作品不受影响。"), ("name", w.Display)),
+                        I18n.Format(I18n.Tr("不再监控「{name}」？\n已经下载的作品不受影响。"), ("name", w.Display)),
                         I18n.Tr("确认"), danger: true))
                     return;
                 FanboxWatchService.Remove(w.ArtistId);
@@ -474,13 +515,42 @@ public class WatchPage : UserControl
                 (I18n.Tr("删除"), () =>
                 {
                     if (!InAppDialog.Confirm(this,
-                            I18n.Format(I18n.Tr("不再监控「{name}」？已经下载的作品不受影响。"), ("name", w.Display)),
+                            I18n.Format(I18n.Tr("不再监控「{name}」？\n已经下载的作品不受影响。"), ("name", w.Display)),
                             I18n.Tr("确认"), danger: true))
                         return;
                     DlsiteWatchService.Remove(w.MakerId);
                     Refresh();
                 }, true),
-            ]);
+            ],
+            // 筛选一行：改条件后之前被筛掉的作品按新条件重判一次
+            (w.Filter.Summary(), () =>
+            {
+                if (EditDlsiteFilter(w.Filter) is not { } f)
+                    return;
+                DlsiteWatchService.SetFilter(w.MakerId, f);
+                Refresh();
+                StartTimer();
+            }));
+    }
+
+    /// <summary>
+    /// DLsite 监控筛选对话框（对齐 Web dlFilterDialog）：作品形式多选 + 标题 / 标签的包含与排除关键词。
+    /// 确定返回新条件，取消返回 null。
+    /// </summary>
+    private DlsiteWatchFilter? EditDlsiteFilter(DlsiteWatchFilter cur)
+    {
+        var types = DlsiteWatchFilter.TypeOptions.Select(t => new InAppDialog.FormOption(t.Code, t.Name)).ToArray();
+        var r = InAppDialog.Form(this, I18n.Tr("DLsite 监控筛选"),
+            I18n.Tr("只自动下载符合全部条件的作品，留空的一项不限。多个关键词用空格或逗号分隔，命中任意一个即算；标签按 DLsite 作品页上的日文标签匹配。"),
+            [
+                (I18n.Tr("作品形式（都不勾 = 不限）"), string.Join(",", cur.Types), types),
+                (I18n.Tr("标题包含（任一）"), string.Join(" ", cur.TitleAny), null),
+                (I18n.Tr("标题排除"), string.Join(" ", cur.TitleNone), null),
+                (I18n.Tr("标签包含（任一）"), string.Join(" ", cur.GenreAny), null),
+                (I18n.Tr("排除标签"), string.Join(" ", cur.GenreNone), null),
+            ],
+            multi: [true]);
+        return r == null ? null : DlsiteWatchFilter.From(r[0], r[1], r[2], r[3], r[4]);
     }
 
     // ---------- Pixiv：收藏监控 ----------
@@ -537,7 +607,7 @@ public class WatchPage : UserControl
         actions.Add((I18n.Tr("删除"), () =>
         {
             if (!InAppDialog.Confirm(this,
-                    I18n.Format(I18n.Tr("不再监控「{name}」的收藏？已经下载的作品不受影响。"), ("name", w.Display)),
+                    I18n.Format(I18n.Tr("不再监控「{name}」的收藏？\n已经下载的作品不受影响。"), ("name", w.Display)),
                     I18n.Tr("确认"), danger: true))
                 return;
             PixivWatchService.Remove(w.UserId);
@@ -561,27 +631,27 @@ public class WatchPage : UserControl
         string? targetFolder = null, targetLib = null;
         if (AppConfig.ReadMediaLibs().Count > 0)
         {
-            var dialog = new DownTargetDialog();
+            var dialog = new DownTargetDialog(label: a.DisplayName);
             if (!dialog.Show(Window.GetWindow(this)))
                 return;
             targetFolder = dialog.SelectedFolder;
             targetLib = dialog.SelectedLib;
         }
 
-        var choice = InAppDialog.Choose(this,
-            I18n.Format(I18n.Tr("监控「{name}」的收藏，有新收藏时自动下载。已有的收藏要一并下载吗？"), ("name", a.DisplayName)) + "\n\n" +
-            I18n.Tr("「只要新收藏」＝从现在起，只下载今后新收藏的作品") + "\n" +
-            I18n.Format(I18n.Tr("「获取历史收藏」＝已有的收藏也分批加入下载队列（每件间隔 {n} 秒防 429，数量多时要跑很久）"),
-                ("n", AppConfig.PixivWatchPace)),
-            I18n.Tr("开启收藏监控"),
-            [I18n.Tr("只要新收藏"), I18n.Tr("获取历史收藏")], out _);
-        if (choice < 0)
+        // 卡片式二选一（同 Web uiChoice）：「只要新收藏」在前，点卡即选，点遮罩 / Esc 取消
+        var how = InAppDialog.Pick(this, I18n.Tr("开启收藏监控"),
+            I18n.Format(I18n.Tr("监控「{name}」的收藏，有新收藏时自动下载。已有的收藏要一并下载吗？"), ("name", a.DisplayName)),
+            ("new", "🆕", I18n.Tr("只要新收藏"), I18n.Tr("从现在起，只下载今后新收藏的作品")),
+            ("history", "🗂", I18n.Tr("获取历史收藏"),
+                I18n.Format(I18n.Tr("已有的收藏也分批加入下载队列（每件间隔 {n} 秒防 429，数量多时要跑很久）"),
+                    ("n", AppConfig.PixivWatchPace))));
+        if (how == null)
             return;
 
         button.IsEnabled = false;
         button.Content = I18n.Tr("开启中…");
         var (ok, message) = await PixivWatchService.AddAsync(
-            a.UserId, intervalMin: 0, includeHistory: choice == 1, targetLib, targetFolder);
+            a.UserId, intervalMin: 0, includeHistory: how == "history", targetLib, targetFolder);
         if (!ok)
         {
             button.IsEnabled = true;
@@ -608,7 +678,8 @@ public class WatchPage : UserControl
     /// iconUrl 为 null 表示这类卡没有头像格（Pixiv）；已暂停的卡整体压暗（Web .wcard.off）。
     /// </summary>
     private Border WatchCard(string? iconUrl, string name, bool on, string state,
-        WatchInfo? info, string? meta, IReadOnlyList<(string Text, Action OnClick, bool Danger)> actions)
+        WatchInfo? info, string? meta, IReadOnlyList<(string Text, Action OnClick, bool Danger)> actions,
+        (string Text, Action OnEdit)? filterRow = null)
     {
         var body = new DockPanel { LastChildFill = false };
 
@@ -691,6 +762,22 @@ public class WatchPage : UserControl
             row.Children.Add(lib);
             DockPanel.SetDock(row, Dock.Top);
             body.Children.Add(row);
+
+            // 筛选条件一行（只 DLsite 有，同 Web watchCard 的 filterRow）：「筛选」按钮 + 条件摘要
+            if (filterRow is { } fr)
+            {
+                var filterLine = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+                var edit = new Button { Content = I18n.Tr("筛选"), Style = Res<Style>("MiniButton") };
+                edit.Click += (_, _) => fr.OnEdit();
+                DockPanel.SetDock(edit, Dock.Left);
+                filterLine.Children.Add(edit);
+                var text = MetaLine(fr.Text, I18n.Tr("只自动下载符合条件的新作品：") + fr.Text);
+                text.Margin = new Thickness(8, 0, 0, 0);
+                text.VerticalAlignment = VerticalAlignment.Center;
+                filterLine.Children.Add(text);
+                DockPanel.SetDock(filterLine, Dock.Top);
+                body.Children.Add(filterLine);
+            }
 
             var result = I18n.Format(I18n.Tr("上次结果：{text}"),
                 ("text", info.LastResult.Length > 0 ? info.LastResult : "—"));

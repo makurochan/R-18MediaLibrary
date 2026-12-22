@@ -51,17 +51,18 @@ function ehShowPane(level) {
 const ehShowListPane = () => ehShowPane('results');
 const ehShowDetailPane = () => ehShowPane('detail');
 
-// 工具栏上属于本来源的三颗按钮（返回搜索结果 / 下载 / 打开）只在详情层出现（搜索结果已是最外层）。
+// 工具栏上属于本来源的三颗按钮（返回 / 下载 / 打开）只在详情层出现（搜索结果已是最外层）。
 // 下载与打开要等画廊信息取到（ehDetail.g）才显示；已入库/下载中的「下载」转成禁用的状态按钮。
 function ehUpdateToolbarBtns() {
   const detail = ehLevel === 'detail';
   const b = $('ehBackBtn');
-  if (b) { b.textContent = '返回搜索结果'; b.onclick = ehGoBackToList; b.style.display = detail ? '' : 'none'; }
+  if (b) { b.textContent = '返回'; b.onclick = ehGoBackToList; b.style.display = detail ? '' : 'none'; }
   const g = detail && ehDetail ? ehDetail.g : null;
   const o = $('ehOpenBtn');
   if (o) {
     o.style.display = g ? '' : 'none';
-    if (g) o.href = `https://e-hentai.org/g/${g.gid}/${g.token}/`;
+    // 地址由服务端按配置的站点（表站 / 里站）拼好（/api/eh/search、/api/eh/gallery 的 pageUrl），前端不写死域名
+    if (g) o.href = g.pageUrl || '';
   }
   const d = $('ehDlPostBtn');
   if (!d) return;

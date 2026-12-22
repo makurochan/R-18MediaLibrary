@@ -55,6 +55,14 @@ public sealed class DownloadListSnapshot
         public required string[] WaitingUrls { get; init; }
         /// <summary>有解析失败（'2'，含跳过项）→ 可「重新解析 / 重新搜索」。</summary>
         public required bool HasFailed { get; init; }
+        /// <summary>有「无可用下载连接」占位（'6'）→ 同样可「重新解析 / 重新搜索」（与「全部重新解析」覆盖范围一致）。</summary>
+        public required bool HasNoLink { get; init; }
+        /// <summary>download_list.source（首行；同一作品各文件来源一致），空 = 论坛源。</summary>
+        public required string Source { get; init; }
+        /// <summary>作品行可「重新解析」：有解析失败或无可用连接的行（见 <see cref="DownloadListActions.ReparseWork"/>）。</summary>
+        public bool CanReparse => Id.Length > 0 && (HasFailed || HasNoLink);
+        /// <summary>作品行可「重新搜索」：可重新解析且是 DLsite 作品（见 <see cref="DownloadListActions.CanResearch"/>）。</summary>
+        public bool CanResearch => CanReparse && DownloadListActions.CanResearch(Id, Source);
         /// <summary>有等待 / 下载中的分卷 → 可「停止」。</summary>
         public required bool HasActive { get; init; }
         /// <summary>有已暂停的分卷 → 可「下载」（继续）。</summary>
@@ -194,7 +202,7 @@ public sealed class DownloadListSnapshot
         {
             var list = files[workId];
             int downloading = 0, waiting = 0, failed = 0, done = 0;
-            bool hasFailed = false, hasPaused = false;
+            bool hasFailed = false, hasPaused = false, hasNoLink = false;
             var active = new List<string>();
             var waitingUrls = new List<string>();
             foreach (var f in list)
@@ -205,6 +213,7 @@ public sealed class DownloadListSnapshot
                     case "0": waiting++; waitingUrls.Add(f.Url); break;
                     case "1": done++; break;
                     case "4": hasPaused = true; break;
+                    case "6": hasNoLink = true; break;
                     case "2":
                         hasFailed = true;
                         if (!DownloadEngine.IsSkipped(f.Error)) failed++;
@@ -228,6 +237,8 @@ public sealed class DownloadListSnapshot
                 ActiveUuids = active.ToArray(),
                 WaitingUrls = waitingUrls.ToArray(),
                 HasFailed = hasFailed,
+                HasNoLink = hasNoLink,
+                Source = sourceOf[workId] ?? "",
                 HasActive = hasActive,
                 HasPaused = hasPaused,
             };

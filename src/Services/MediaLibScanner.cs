@@ -7,9 +7,9 @@ using R18MediaLibrary.Core;
 namespace R18MediaLibrary.Services;
 
 /// <summary>
-/// 无界面的媒体库扫描器：供 Web 端"媒体库设置"触发导入 + 元数据补全。
-/// 复用 <see cref="MediaLibraryService"/> 的导入/剔除/补全逻辑（与桌面端
-/// <c>MediaLibSettingDialog.RunScanAsync</c> 同一编排：单实例串行 + 队列），
+/// 无界面的媒体库扫描器：媒体库导入 + 元数据补全的唯一实现。
+/// 复用 <see cref="MediaLibraryService"/> 的导入/剔除/补全逻辑（桌面设置页、⚙ 单库设置与 Web
+/// 共用这一个实现：单实例串行 + 队列），
 /// 扫描进度以字符串形式暴露，供网页每秒轮询显示。进程级静态，跨请求共享。
 /// </summary>
 public static class MediaLibScanner

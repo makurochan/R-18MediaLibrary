@@ -22,6 +22,11 @@
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="bd" Property="Background" Value="#AA000000" />
                             </Trigger>
+                            <!-- 到头那一侧禁用（不循环）：压暗、不再像可点 -->
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.3" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -152,20 +157,21 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
+            <!-- 顶部条顺序对齐 Web 视频覆盖层 .vtop：返回 · 上一个 · 下一个 · 标题（i/N） -->
             <Grid Margin="0,0,0,10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <Button x:Name="PreviewCloseButton" Click="PreviewClose_Click" Content="← 返回" />
-                <TextBlock x:Name="PreviewTitle" Grid.Column="1" VerticalAlignment="Center"
-                           Margin="12,0" TextTrimming="CharacterEllipsis" />
-                <StackPanel x:Name="PreviewNavBar" Grid.Column="2" Orientation="Horizontal">
+                <StackPanel x:Name="PreviewNavBar" Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0">
                     <Button x:Name="PreviewPrevButton" Click="PreviewPrev_Click" Content="‹ 上一张" />
                     <Button x:Name="PreviewNextButton" Click="PreviewNext_Click" Content="下一张 ›"
                             Margin="8,0,0,0" />
                 </StackPanel>
+                <TextBlock x:Name="PreviewTitle" Grid.Column="2" VerticalAlignment="Center"
+                           Margin="12,0" TextTrimming="CharacterEllipsis" />
             </Grid>
             <Border x:Name="PreviewContent" Grid.Row="1" Background="#111111" CornerRadius="4" />
             <!-- 图片左右切换箭头：覆盖在预览图两侧、垂直居中 -->

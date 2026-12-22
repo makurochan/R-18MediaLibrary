@@ -1,21 +1,21 @@
 // fanbox.js ——「作品搜索」分区里的 FANBOX 数据源：搜作家 → 作家主页选作品 → 批量/单篇下载。
-// 几个来源共用本模块：「FANBOX」走 pawchive 归档（匿名），「FANBOX（账号名）」直连 fanbox.cc 官方站
+// 几个来源共用本模块：「Pawchive（FANBOX）」走 pawchive 归档（匿名），「FANBOX（账号名）」直连 fanbox.cc 官方站
 // （「账号访问」里登录的每个账号一项），「Fantia」/「Fantia（账号名）」直连 fantia.jp（匿名 / 用该账号）。
 // 几者面板、卡片、详情、下载完全相同，只是请求带的 site 不同（fbSite：'' / 'cc:<用户号>' / 'ft' / 'ft:<用户号>'）；
 // 官方站的作家键是 creatorId（字符串），pawchive 是纯数字作家号，Fantia 是粉丝团号，前端一律当不透明字符串传。
 // 只做搜索与下载，不含媒体库浏览：已下载的 fanbox 作品落在磁盘的媒体库目录里，程序内不再单独建卡片视图。
-// 工具栏（来源下拉 + 输入框 + 查询）由 search.js 统一提供，本模块只负责两个结果面板：
+// 工具栏（返回 + 来源下拉 + 输入框 + 查询 + 下载）由 search.js 统一提供，本模块只负责三个结果面板：
 //   fbArtistPane 作家搜索结果（只有一个结果时直接进主页）
 //   fbPostPane   作家主页：作品网格 + 卡内按钮选择 + 批量下载
-//   fbDetailPane 单篇作品内容：正文 + 图集（灯箱）+ 附件清单 + 下载本篇
-// 作家监控（有新作品自动下载）的列表与间隔设置不在这里，在一级导航「作家监控」（watch.js）；
+//   fbDetailPane 单篇作品内容：封面 + 字段 + 正文 + 附件 / 网盘链接，整篇的图竖排铺在页尾（不开灯箱）
+// 作家监控（有新作品自动下载）的列表与间隔设置不在这里，在一级导航「作品监控 → Pawchive」（watch.js）；
 // 本模块只留作家主页选择条上的「+ 监控作家」，以及被监控页「打开主页」调用的 fbGotoArtist。
 let fbArtist = null;        // 当前作家 { id, name, publicId }
 let fbPosts = [];           // 作家主页已加载的作品（跨分页累积）
 let fbSel = new Set();      // 选中待下载的作品号
 let fbPaging = null;        // { offset, hasMore, loading, io }
 let fbGen = 0;              // 请求代际：新一轮搜索/换作家即作废在途请求
-let fbFromArtists = false;  // 当前主页是否从作家列表点进来（决定「返回作家列表」是否显示）
+let fbFromArtists = false;  // 当前主页是否从作家列表点进来（决定作家主页上「返回」是否显示）
 let fbLevel = 'artists';    // 当前层级：artists / posts / detail
 let fbWatched = false;      // 当前作家是否已在监控中（作家主页按钮据此切文案）
 // 详情请求单独一套代际：看详情不应作废作家主页的在途分页与下拉监听（返回后还要继续翻页）
@@ -277,8 +277,10 @@ function fbAppendPosts(grid, posts) {
 function fbMakePostCard(p) {
   const done = p.state === '已品悦';
   const busy = p.state === '下载中' || p.state === '已下载';
+  // 站上既没有附件也没有网盘链接的投稿：服务端判不可选（selectable=false），同桌面端写「无可下载」
+  const empty = !done && !busy && !p.locked && p.selectable === false;
   const picked = fbSel.has(p.id);
-  const c = el('div', 'card mk' + (done || busy || p.locked ? ' dim' : '') + (picked ? ' picked' : ''));
+  const c = el('div', 'card mk' + (done || busy || p.locked || empty ? ' dim' : '') + (picked ? ' picked' : ''));
   c.dataset.id = p.id;
 
   const cov = el('div', 'cover');
@@ -294,8 +296,8 @@ function fbMakePostCard(p) {
   const foot = el('div', 'mk-foot');
   foot.appendChild(el('div', 'wt', p.title || p.id));
   const acts = el('div', 'mcard-actions');
-  if (done || busy || p.locked) {
-    const st = el('button', null, done ? '已下载' : (busy ? p.state : '🔒 需赞助')); st.disabled = true;
+  if (done || busy || p.locked || empty) {
+    const st = el('button', null, done ? '已下载' : (busy ? p.state : (p.locked ? '🔒 需赞助' : '无可下载'))); st.disabled = true;
     acts.appendChild(st);
   } else {
     const selBtn = el('button', picked ? 'primary' : null, picked ? '已选' : '选择'); selBtn.dataset.role = 'pick';
@@ -323,7 +325,7 @@ function fbTogglePick(id, card, btn) {
   fbUpdateSelInfo();
 }
 
-const fbPostSelectable = (p) => p.state !== '已品悦' && p.state !== '下载中' && p.state !== '已下载' && !p.locked;
+const fbPostSelectable = (p) => p.state !== '已品悦' && p.state !== '下载中' && p.state !== '已下载' && !p.locked && p.selectable !== false;
 
 function fbSelectAll(on) {
   fbSel = new Set();
@@ -415,7 +417,7 @@ function fbRenderPost(box, d) {
   const done = d.state === '已品悦';
   const busy = d.state === '下载中' || d.state === '已下载';
 
-  // 下载这一篇的按钮在共用工具栏上（查询 与 返回 之间），详情页自己不再另起一条操作条
+  // 下载这一篇的按钮在共用工具栏上（排在「查询」之后，返回在最左），详情页自己不再另起一条操作条
   fbDetail = { id: d.id, state: d.state || '', locked: !!d.locked };
   fbUpdateToolbarBtns();
 
@@ -551,13 +553,13 @@ async function fbEnqueueNow(ids, btn) {
 }
 
 // ---------- 作家监控（有新作品自动下载） ----------
-// 监控列表、轮询间隔与总开关都在一级导航「作家监控」（watch.js 的 renderWatchPage），
+// 监控列表、轮询间隔与总开关都在一级导航「作品监控 → Pawchive」（watch.js 的 renderWatchPage），
 // 本模块只留两处：作家主页选择条上的「+ 监控作家 / ✓ 已监控」，以及监控页「打开主页」回跳到这里。
 // 数据在服务端的 fanbox_watch 表里，后台按各作家自己的间隔轮询 pawchive：
 // 发现比"添加监控那一刻"更新的投稿，就按该作家设定的媒体库自动入队下载。
 // 判"新"看的是投稿的发布时间而不是"本地有没有这篇"，所以手动删掉的作品不会被一次次下回来。
 
-// 作家监控页监控卡的「打开主页」：跨分区切到 作品搜索 → FANBOX，并直接进这位作家的作品网格
+// 作品监控页监控卡的「打开主页」：跨分区切到 作品搜索 → Pawchive，并直接进这位作家的作品网格
 // 监控只走 pawchive，故固定切到「FANBOX」那一项（不是官方站）
 function fbGotoArtist(id, name) {
   selectSection('search');

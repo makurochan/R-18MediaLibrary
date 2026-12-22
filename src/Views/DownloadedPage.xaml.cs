@@ -32,8 +32,8 @@ public class DownloadedRow
 /// <summary>已下载页（对应 Python 版 downloaded_UI.py）。</summary>
 public partial class DownloadedPage : UserControl
 {
-    /// <summary>懒加载每批条数。</summary>
-    private const int PageSize = 50;
+    /// <summary>懒加载每批条数（同 Web 的 DLED_PAGE）。</summary>
+    private const int PageSize = 100;
 
     // works.state（数据库原始值）-> 显示画刷（冻结后全表行共用，避免每行新建）
     private static readonly Dictionary<string, Brush> StateBrushes = new()
@@ -120,7 +120,8 @@ public partial class DownloadedPage : UserControl
     {
         RefreshButton.Content = I18n.Tr("刷新");
         BackButton.Content = "← " + I18n.Tr("下载");
-        SearchBox.ToolTip = I18n.Tr("搜索 下载ID / 作品名 / 社团");
+        // 占位提示：主题把 TextBox 的 Tag 画成水印（同 Web 的 placeholder）；ToolTip 同文案保留
+        SearchBox.Tag = SearchBox.ToolTip = I18n.Tr("搜索 下载ID / 作品名 / 社团");
         MarkMenuItem.Header = I18n.Tr("标记为下载完成");
         EmptyLabel.Text = I18n.Tr("没有内容");
         UpdateHeaders();
@@ -204,12 +205,12 @@ public partial class DownloadedPage : UserControl
         _loaded = Math.Min(_loaded + PageSize, _filtered.Count);
     }
 
-    /// <summary>滚动接近底部时加载下一批。</summary>
+    /// <summary>滚动到距底 600px 内时加载下一批（同 Web 已下载表的哨兵 rootMargin 600px）。</summary>
     private void WorksList_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
         if (_loaded >= _filtered.Count)
             return;
-        if (e.VerticalOffset >= e.ExtentHeight - e.ViewportHeight - 300)
+        if (e.VerticalOffset >= e.ExtentHeight - e.ViewportHeight - 600)
             LoadMore();
     }
 

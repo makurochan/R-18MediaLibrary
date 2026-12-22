@@ -34,7 +34,7 @@
                 <StackPanel>
                     <DockPanel Margin="0,5">
                         <TextBlock x:Name="PathLabel" Text="缓存路径" Style="{StaticResource FieldLabel}" DockPanel.Dock="Left" />
-                        <Button x:Name="PathChooseButton" Content="保存" Margin="8,0,0,0" DockPanel.Dock="Right"
+                        <Button x:Name="PathChooseButton" Content="浏览" Margin="8,0,0,0" DockPanel.Dock="Right"
                                 Click="PathChooseButton_Click" />
                         <TextBox x:Name="PathBox" LostFocus="PathBox_LostFocus" />
                     </DockPanel>
@@ -97,6 +97,9 @@
                 <StackPanel>
                     <DockPanel Margin="0,5">
                         <TextBlock Text="API Key" Style="{StaticResource FieldLabel}" DockPanel.Dock="Left" />
+                        <!-- 测试结果写在按钮右侧（同 Web settings.js 的 .tres：✓ 有效 / ✗ 无效，绿/红），不弹窗 -->
+                        <TextBlock x:Name="DebridTestResult" Margin="10,0,0,0" MinWidth="60" DockPanel.Dock="Right"
+                                   VerticalAlignment="Center" />
                         <Button x:Name="DebridTestButton" Content="测试" Margin="8,0,0,0" DockPanel.Dock="Right"
                                 Click="DebridTestButton_Click" />
                         <TextBox x:Name="DebridKeyBox" LostFocus="DebridKeyBox_LostFocus" />
@@ -135,6 +138,8 @@
                                  LostFocus="AsmrPassBox_LostFocus" />
                         <Button x:Name="AsmrTestButton" Content="登录测试" Margin="16,0,0,0"
                                 Click="AsmrTestButton_Click" />
+                        <TextBlock x:Name="AsmrTestResult" Margin="10,0,0,0" MaxWidth="360"
+                                   TextWrapping="Wrap" VerticalAlignment="Center" />
                     </StackPanel>
                     <!-- 镜像站 + 下载文件类型（两行）同一行 -->
                     <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
@@ -164,6 +169,8 @@
                                   SelectionChanged="EhOriginalCombo_SelectionChanged" />
                         <Button x:Name="EhTestButton" Content="连接测试" Margin="16,0,0,0"
                                 Click="EhTestButton_Click" />
+                        <TextBlock x:Name="EhTestResult" Margin="10,0,0,0" MaxWidth="360"
+                                   TextWrapping="Wrap" VerticalAlignment="Center" />
                     </StackPanel>
                     <TextBlock x:Name="EhHint" TextWrapping="Wrap" Margin="120,6,0,0"
                                Style="{StaticResource CaptionText}"
@@ -189,6 +196,8 @@
                                   SelectionChanged="PxMatchCombo_SelectionChanged" />
                         <Button x:Name="PxTestButton" Content="连接测试" Margin="16,0,0,0"
                                 Click="PxTestButton_Click" />
+                        <TextBlock x:Name="PxTestResult" Margin="10,0,0,0" MaxWidth="360"
+                                   TextWrapping="Wrap" VerticalAlignment="Center" />
                     </StackPanel>
                     <TextBlock x:Name="PxHint" TextWrapping="Wrap" Margin="120,6,0,0"
                                Style="{StaticResource CaptionText}"
@@ -244,6 +253,9 @@
                     <DockPanel Margin="0,5">
                         <TextBlock x:Name="ImageHostTokenLabel" Text="API Token" Style="{StaticResource FieldLabel}"
                                    DockPanel.Dock="Left" />
+                        <!-- 测试结果在按钮右侧（同 Web：API Token · 测试连接 · 迁移封面 · 结果），迁移进度仍在下方状态行 -->
+                        <TextBlock x:Name="ImageHostTestResult" Margin="10,0,0,0" MaxWidth="280" DockPanel.Dock="Right"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <Button x:Name="ImageHostMigrateButton" Content="迁移封面" Margin="8,0,0,0"
                                 DockPanel.Dock="Right" Click="ImageHostMigrateButton_Click" />
                         <Button x:Name="ImageHostTestButton" Content="测试连接" Margin="8,0,0,0"
@@ -349,22 +361,22 @@
                                   SelectionChanged="SsoEnableCombo_SelectionChanged" />
                         <TextBlock x:Name="SsoClientIdLabel" Text="Client ID" Style="{StaticResource FieldLabel}"
                                    MinWidth="0" Margin="24,0,10,0" />
-                        <TextBox x:Name="SsoClientIdBox" Width="180" LostFocus="SsoBox_LostFocus" Tag="client_id" />
+                        <TextBox x:Name="SsoClientIdBox" Width="180" LostFocus="SsoBox_LostFocus" />
                     </StackPanel>
                     <DockPanel Margin="0,8,0,4">
                         <TextBlock x:Name="SsoPortalUrlLabel" Text="门户地址" Style="{StaticResource FieldLabel}"
                                    DockPanel.Dock="Left" />
-                        <TextBox x:Name="SsoPortalUrlBox" LostFocus="SsoBox_LostFocus" Tag="portal_url" />
+                        <TextBox x:Name="SsoPortalUrlBox" LostFocus="SsoBox_LostFocus" />
                     </DockPanel>
                     <DockPanel Margin="0,5">
                         <TextBlock x:Name="SsoInternalUrlLabel" Text="内网地址" Style="{StaticResource FieldLabel}"
                                    DockPanel.Dock="Left" />
-                        <TextBox x:Name="SsoInternalUrlBox" LostFocus="SsoBox_LostFocus" Tag="internal_url" />
+                        <TextBox x:Name="SsoInternalUrlBox" LostFocus="SsoBox_LostFocus" />
                     </DockPanel>
                     <DockPanel Margin="0,5">
                         <TextBlock x:Name="SsoSecretLabel" Text="Client Secret" Style="{StaticResource FieldLabel}"
                                    DockPanel.Dock="Left" />
-                        <TextBox x:Name="SsoSecretBox" LostFocus="SsoBox_LostFocus" Tag="client_secret" />
+                        <TextBox x:Name="SsoSecretBox" LostFocus="SsoBox_LostFocus" />
                     </DockPanel>
                     <TextBlock x:Name="SsoStatusLabel" Margin="0,6,0,0"
                                Foreground="{StaticResource CaptionBrush}" TextWrapping="Wrap" />

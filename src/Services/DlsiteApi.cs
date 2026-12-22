@@ -33,6 +33,11 @@ public class DlMakerWork
     public string WorkId { get; init; } = "";   // RJ/BJ/VJ 号
     public string Title { get; set; } = "";
     public string Thumb { get; set; } = "";      // 封面缩略图 URL
+    public string WorkType { get; set; } = "";   // 作品类型代码（SOU / MOV / RPG …），取自列表页的 work_category
+    public string TypeLabel { get; set; } = "";  // 站点给的类型名（日文，如「シミュレーション」），代码未收录时显示用
+
+    /// <summary>卡片右上角显示的类型名：已收录的代码用中文名，其余用站点原名。</summary>
+    public string TypeDisplay => WorkTypes.LabelFor(WorkType, TypeLabel);
 }
 
 /// <summary>DLsite 公开 suggest API 客户端（对应 Python 版 DLapi_call.py）。</summary>
@@ -334,6 +339,32 @@ public static class DlsiteApi
             }
         var result = order.Select(id => byId[id]).ToList();
 
+        // 作品类型：每张作品卡里有 <div class="work_category type_SOU"><a>ボイス・ASMR</a></div>（社团页与 fsr 列表页同形）。
+        // 从它往上找到第一个含作品链接的祖先，即它所在的那张卡，取其中的作品号
+        var cats = doc.DocumentNode.SelectNodes(
+            "//div[contains(concat(' ', normalize-space(@class), ' '), ' work_category ')]");
+        if (cats != null)
+            foreach (var cat in cats)
+            {
+                var tm = WorkTypeClassRe.Match(cat.GetAttributeValue("class", ""));
+                var label = HtmlEntity.DeEntitize(cat.InnerText ?? "").Trim();
+                if (!tm.Success && label.Length == 0)
+                    continue;
+                for (var node = cat.ParentNode; node != null && node.NodeType == HtmlNodeType.Element; node = node.ParentNode)
+                {
+                    var link = node.SelectSingleNode(".//a[contains(@href,'/product_id/')]");
+                    if (link == null)
+                        continue;
+                    var mm = UrlWorkRe.Match(link.GetAttributeValue("href", ""));
+                    if (mm.Success && byId.TryGetValue(mm.Groups[1].Value.ToUpperInvariant(), out var w) && w.WorkType.Length == 0)
+                    {
+                        w.WorkType = tm.Success ? tm.Groups[1].Value : "";
+                        w.TypeLabel = label;
+                    }
+                    break;
+                }
+            }
+
         // 缩略图：DLsite 封面图是懒加载，抓 img 标签往往拿到占位图；
         // 这里按 DLsite 约定的封面路径直接用 RJ 号构造，更可靠（BJ/VJ 保留抓取到的）。
         foreach (var w in result)
@@ -352,7 +383,10 @@ public static class DlsiteApi
     private static string FirstNonEmpty(params string[] values) =>
         values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim() ?? "";
 
-    private static readonly Regex RjNumRe = new(@"^RJ(\d+)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    // work_category 的类型 class：type_SOU / type_MOV …（同一元素上的 type_free_sample 是小写，不会误中）
+    private static readonly Regex WorkTypeClassRe = new(@"\btype_([A-Z0-9]{3})\b", RegexOptions.Compiled);
+
+    private static readonly Regex RjNumRe =new(@"^RJ(\d+)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>
     /// 按 DLsite 约定从 RJ 号构造封面图 URL：

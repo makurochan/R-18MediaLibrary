@@ -1,5 +1,5 @@
-// viewer.js —— 查看作品文件树 + 视频/音频播放队列 + 灯箱。
-// ========== 查看作品（文件树）==========
+// viewer.js —— 作品文件（详情页下方的缩略图 / 文件列表 + 子文件夹页）+ 视频/音频播放队列 + 灯箱。
+// ========== 作品文件（文件树）==========
 function fmtSize(b) {
   if (b >= 1073741824) return (b / 1073741824).toFixed(2) + ' GB';
   if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB';
@@ -32,7 +32,7 @@ async function runExe(id, n) {
   let r; try { r = await apiPost('/api/runexe', { id, path: n.rel }); } catch (e) { return; }
   await uiAlert(r.ok ? `已启动「${n.name}」。` : '启动失败：' + (r.message || ''));
 }
-// 查看作品视图模式：thumb=缩略图网格 / list=文件列表（折叠树+文件大小，对齐 WPF）
+// 作品文件视图模式：thumb=缩略图网格 / list=文件列表（折叠树+文件大小）
 let fileViewMode = 'thumb';
 // 子文件夹页：文件夹进入时携带子节点（ctx.nodes）。作品根目录直接画在详情页里（renderDetail → drawFiles）
 async function renderFiles(ctx) {
@@ -310,7 +310,8 @@ const thumbQueue = {
   },
 };
 // ---------- 视频播放队列 ----------
-// 同看图一样算一层历史：返回手势（popstate，见 core.js）只关掉视频；✕ / 点空白经 history.back() 关闭，不残留历史层级。
+// 同看图一样算一层历史：返回手势（popstate，见 core.js）只关掉视频；左上「← 返回」/ 点空白经 history.back() 关闭，不残留历史层级。
+// 不循环：首项「‹ 上一个」、末项「下一个 ›」置灰，播完最后一个即停。
 let videoQueue = [], videoIndex = -1, videoOpen = false;
 function playVideoQueue(queue, index) {
   videoQueue = queue || []; videoIndex = index;
@@ -500,11 +501,14 @@ function clearSleep() {
 
 // ---------- 灯箱 ----------
 // 看图也算一层历史：打开时压一个历史项，系统返回手势/返回键（popstate，见 core.js）只关掉看图、不离开当前页，
-// 与逐级返回同一套逻辑。✕、点空白、Esc、上下滑也都经 history.back() 关闭，历史栈里不会残留多出的一层。
+// 与逐级返回同一套逻辑。左上「← 返回」、点空白、Esc、上下滑也都经 history.back() 关闭，历史栈里不会残留多出的一层。
+// 不循环（同视频与 WPF 整页预览）：到最后一张不再跳回第一张，第一张也不能再往前，‹ › 到头置灰；键盘、滑动同样到头即停。
+// 标题行「文件名　i / N」同视频覆盖层；names 可选，不给就从地址里的 name / path 参数取文件名（取不到只显示序号）。
 const LB = {
-  list: [], idx: 0, isOpen: false,
-  open(list, idx) {
-    this.list = list; this.idx = idx; $('lbimg').src = list[idx]; $('lightbox').classList.add('show');
+  list: [], names: null, idx: 0, isOpen: false,
+  open(list, idx, names) {
+    this.list = list; this.names = names || null; this.show(idx);
+    $('lightbox').classList.add('show');
     if (!this.isOpen) { this.isOpen = true; history.pushState({ nav: true, lb: true }, ''); }
   },
   close() {
@@ -513,10 +517,31 @@ const LB = {
     else this.hide();
   },
   hide() { this.isOpen = false; $('lightbox').classList.remove('show'); $('lbimg').src = ''; },
-  step(d) { if (!this.list.length) return; this.idx = (this.idx + d + this.list.length) % this.list.length; $('lbimg').src = this.list[this.idx]; },
+  step(d) { const i = this.idx + d; if (i >= 0 && i < this.list.length) this.show(i); },
+  show(i) {
+    this.idx = i;
+    $('lbimg').src = this.list[i];
+    this.sync();
+  },
+  // 标题与 ‹ › 两端：list 可能是活数组（E-Hentai 详情边翻页边往里加），换图、图载完都重算一次
+  sync() {
+    const i = this.idx, n = this.list.length;
+    const name = (this.names && this.names[i]) || lbNameOf(this.list[i]);
+    const pos = n > 1 ? `${i + 1} / ${n}` : '';
+    $('lbtitle').textContent = name && pos ? name + '　' + pos : (name || pos);
+    $('lbprev').disabled = i <= 0;
+    $('lbnext').disabled = i >= n - 1;
+  },
 };
-$('lightbox').addEventListener('click', e => { if (e.target.id === 'lightbox') LB.close(); });
-// 触屏滑动：左右滑切换图片（右滑上一张、左滑下一张），上下滑退出看图（同返回）
+function lbNameOf(url) {
+  try {
+    const q = new URL(url, location.href).searchParams;
+    return (q.get('name') || q.get('path') || '').split(/[\\/]/).pop();
+  } catch (e) { return ''; }
+}
+$('lbimg').addEventListener('load', () => { if (LB.isOpen) LB.sync(); });
+$('lightbox').addEventListener('click', e => { if (e.target.id === 'lightbox' || e.target.id === 'lbstage') LB.close(); });
+// 触屏滑动：左右滑切换图片（右滑上一张、左滑下一张，到头即停），上下滑退出看图（同返回）
 let _lbTouchX = null, _lbTouchY = null;
 $('lightbox').addEventListener('touchstart', e => {
   if (e.touches.length === 1) { _lbTouchX = e.touches[0].clientX; _lbTouchY = e.touches[0].clientY; }

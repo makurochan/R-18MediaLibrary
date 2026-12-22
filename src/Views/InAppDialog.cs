@@ -25,14 +25,148 @@ public static class InAppDialog
         Show(owner, message, title, yesNo: false);
 
     /// <summary>
-    /// 确认对话框（是/否），返回是否选择"是"。danger=true 用于删除 / 清空这类不可逆操作（同 Web 的 uiConfirm danger）：
-    /// 「是」画成红色危险按钮，回车不再直接确认，要实打实点那颗按钮。
+    /// 确认对话框（同 Web uiConfirm）：按钮为 [取消][okText ?? 确定]，取消在左、确定在右，返回是否点了确定。
+    /// title 一般写「确认」；危险操作（删除 / 移除 / 清空 / 退出登录…）的 okText 写动作词，并传 danger=true——
+    /// 确定键画成红色危险按钮、初始焦点落在「取消」上、回车不再直接确认，要实打实点那颗按钮。
+    /// 点遮罩或 Esc = 取消。
     /// </summary>
-    public static bool Confirm(DependencyObject? owner, string message, string title, bool danger = false) =>
-        Show(owner, message, title, yesNo: true, danger);
+    public static bool Confirm(DependencyObject? owner, string message, string title, bool danger = false, string? okText = null) =>
+        Show(owner, message, title, yesNo: true, danger, okText);
 
     /// <summary>
-    /// 多按钮选择对话框（程序内覆盖层）。返回被点击按钮的索引；关闭/Esc 返回 -1。
+    /// 卡片式多选一（对齐 Web uiChoice，样式同媒体库选择器的 .pk-card）：每个选项一张卡（图标 · 名称 · 说明一行），
+    /// 点卡即选，不另设确定 / 取消按钮；点遮罩或 Esc 即取消。返回所选项的 Key，取消返回 null。
+    /// </summary>
+    public static string? Pick(DependencyObject? owner, string title, string? message,
+        params (string Key, string Icon, string Name, string Sub)[] choices)
+    {
+        string? picked = null;
+        var shown = OverlayHost.ShowModal(owner, close =>
+        {
+            var dim = new Grid { Background = new SolidColorBrush(Color.FromArgb(0x8C, 0, 0, 0)), Focusable = true };
+            var panel = new StackPanel();
+            panel.Children.Add(new TextBlock
+            {
+                Text = title, FontWeight = FontWeights.SemiBold, FontSize = 16,
+                Foreground = Res("TextBrush", Brushes.White), TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            if (!string.IsNullOrEmpty(message))
+                panel.Children.Add(new TextBlock
+                {
+                    Text = message, TextWrapping = TextWrapping.Wrap, LineHeight = 22.4,
+                    Foreground = Res("TextBrush", Brushes.White), Margin = new Thickness(0, 12, 0, 0),
+                });
+            // 一行排完所有选项（Web: grid-template-columns: repeat(n, 1fr)）；卡片自带 5 外边距 = gap 10
+            var grid = new System.Windows.Controls.Primitives.UniformGrid
+            {
+                Rows = 1, Columns = Math.Max(1, choices.Length), Margin = new Thickness(-5, 9, -5, -5),
+            };
+            foreach (var c in choices)
+            {
+                var key = c.Key;
+                grid.Children.Add(PickCard(c.Icon, c.Name, c.Sub, null, () =>
+                {
+                    picked = key;
+                    close(true);
+                }, minHeight: 110));
+            }
+            panel.Children.Add(grid);
+            dim.Children.Add(new Border
+            {
+                Background = Res("CardBrush", Brushes.Black),
+                BorderBrush = Res("BorderBrush", Brushes.Gray),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(20),
+                MinWidth = 340,
+                MaxWidth = 360,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = panel,
+            });
+            dim.KeyDown += (_, e) =>
+            {
+                if (e.Key != Key.Escape)
+                    return;
+                close(false);
+                e.Handled = true;
+            };
+            return dim;
+        });
+        if (shown == null)
+        {
+            // 兜底：无覆盖层时退回系统弹窗，是 = 第一项、否 = 第二项
+            var r = MessageBox.Show(message ?? "", title,
+                choices.Length > 1 ? MessageBoxButton.YesNoCancel : MessageBoxButton.OKCancel);
+            if ((r == MessageBoxResult.Yes || r == MessageBoxResult.OK) && choices.Length > 0)
+                return choices[0].Key;
+            if (r == MessageBoxResult.No && choices.Length > 1)
+                return choices[1].Key;
+            return null;
+        }
+        return shown == true ? picked : null;
+    }
+
+    /// <summary>
+    /// 可点击的选项卡片（Web .pk-card）：居中的图标 / 名称 / 说明，悬停描边与底色提亮，点击（左键抬起）即选。
+    /// 卡片自带 5 的外边距，排进网格即 Web 的 gap 10。<see cref="Pick"/> 与 DownTargetDialog 共用。
+    /// </summary>
+    internal static Border PickCard(string? icon, string name, string? sub, string? tip, Action onClick, double minHeight = 84)
+    {
+        var baseBrush = new SolidColorBrush(Color.FromArgb(10, 255, 255, 255));
+        var hoverBrush = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255));
+        var line = Res("BorderBrush", Brushes.Gray);
+        var accent = Res("AccentBrush", Brushes.SteelBlue);
+        var card = new Border
+        {
+            Background = baseBrush,
+            BorderBrush = line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(8, 14, 8, 14),
+            Margin = new Thickness(5),
+            MinHeight = minHeight,
+            Cursor = Cursors.Hand,
+            ToolTip = tip,
+        };
+        var panel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        if (!string.IsNullOrEmpty(icon))
+            panel.Children.Add(new TextBlock
+            {
+                Text = icon,
+                FontSize = 26,
+                Foreground = Res("TextBrush", Brushes.White),
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 6),
+            });
+        panel.Children.Add(new TextBlock
+        {
+            Text = name,
+            FontWeight = FontWeights.Medium,
+            FontSize = 13,
+            Foreground = Res("TextBrush", Brushes.White),
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center,
+        });
+        if (!string.IsNullOrEmpty(sub))
+            panel.Children.Add(new TextBlock
+            {
+                Text = sub,
+                Foreground = Res("CaptionBrush", Brushes.Gray),
+                FontSize = 11,
+                Margin = new Thickness(0, 6, 0, 0),
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+            });
+        card.Child = panel;
+        card.MouseEnter += (_, _) => { card.Background = hoverBrush; card.BorderBrush = accent; };
+        card.MouseLeave += (_, _) => { card.Background = baseBrush; card.BorderBrush = line; };
+        card.MouseLeftButtonUp += (_, _) => onClick();
+        return card;
+    }
+
+    /// <summary>
+    /// 多按钮选择对话框（程序内覆盖层）。返回被点击按钮的索引；点遮罩 / Esc 返回 -1。
     /// buttons[0] 使用主按钮样式。rememberText 非空时额外显示一个复选框，其勾选状态经 out remember 返回。
     /// </summary>
     public static int Choose(DependencyObject? owner, string message, string title,
@@ -145,6 +279,7 @@ public static class InAppDialog
 
         card.Child = panel;
         dim.Children.Add(card);
+        dim.MouseLeftButtonDown += (_, e) => { if (e.OriginalSource == dim) close(-1); };   // 点遮罩 = 取消（同 Web）
         dim.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -185,16 +320,21 @@ public static class InAppDialog
     /// <summary>表单里下拉框的一个选项：Value 为返回值，Label 为显示文字。</summary>
     public readonly record struct FormOption(string Value, string Label);
 
-    /// <summary>多字段表单，字段带 Options 时画下拉框（对齐 Web uiForm 的 options），返回所选项的 Value。</summary>
+    /// <summary>
+    /// 多字段表单，字段带 Options 时画下拉框（对齐 Web uiForm 的 options），返回所选项的 Value。
+    /// multi[i] 为 true 的字段改画一组复选框（对齐 Web uiForm 的 checks）：Value 与返回值都是逗号分隔的所选 Value。
+    /// </summary>
     public static string[]? Form(DependencyObject? owner, string title, string message,
-        (string Label, string Value, FormOption[]? Options)[] fields, string? okText = null)
+        (string Label, string Value, FormOption[]? Options)[] fields, string? okText = null, bool[]? multi = null)
     {
-        var inputs = fields.Select(f => f.Options is { } opts
-            ? (Control)new ComboBox
-            {
-                ItemsSource = opts, DisplayMemberPath = nameof(FormOption.Label), SelectedValuePath = nameof(FormOption.Value),
-                SelectedValue = f.Value,
-            }
+        var inputs = fields.Select((f, i) => f.Options is { } opts
+            ? multi is { } m && i < m.Length && m[i]
+                ? MultiChecks(opts, f.Value)
+                : (Control)new ComboBox
+                {
+                    ItemsSource = opts, DisplayMemberPath = nameof(FormOption.Label), SelectedValuePath = nameof(FormOption.Value),
+                    SelectedValue = f.Value,
+                }
             : new TextBox { Text = f.Value }).ToArray();
         var shown = OverlayHost.ShowModal(owner, close =>
         {
@@ -216,7 +356,7 @@ public static class InAppDialog
                 panel.Children.Add(new TextBlock
                 {
                     Text = fields[i].Label, Foreground = Res("CaptionBrush", Brushes.Gray), FontSize = 13,
-                    Margin = new Thickness(0, 12, 0, 4),
+                    Margin = new Thickness(0, 12, 0, 4), TextWrapping = TextWrapping.Wrap,
                 });
                 var input = inputs[i];
                 var next = i + 1 < inputs.Length ? inputs[i + 1] : null;
@@ -256,7 +396,7 @@ public static class InAppDialog
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(20),
-                Width = 480,
+                Width = 360,   // 同 Web .overlay .card2 的 max-width
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = panel,
@@ -271,8 +411,29 @@ public static class InAppDialog
             return dim;
         });
         return shown == true
-            ? inputs.Select(c => c is ComboBox cb ? cb.SelectedValue as string ?? "" : ((TextBox)c).Text).ToArray()
+            ? inputs.Select(c => c switch
+            {
+                ComboBox cb => cb.SelectedValue as string ?? "",
+                TextBox tb => tb.Text,
+                _ => string.Join(",", ((WrapPanel)((ContentControl)c).Content).Children.OfType<CheckBox>()
+                    .Where(x => x.IsChecked == true).Select(x => (string)x.Tag)),
+            }).ToArray()
             : null;
+    }
+
+    /// <summary>表单里的一组复选框（包一层 ContentControl 好与其它输入框同列 Control）；value 为逗号分隔的已选 Value。</summary>
+    private static Control MultiChecks(FormOption[] options, string value)
+    {
+        var picked = new System.Collections.Generic.HashSet<string>(value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            StringComparer.OrdinalIgnoreCase);
+        var wrap = new WrapPanel();
+        foreach (var o in options)
+            wrap.Children.Add(new CheckBox
+            {
+                Content = o.Label, Tag = o.Value, IsChecked = picked.Contains(o.Value),
+                Margin = new Thickness(0, 2, 12, 2),
+            });
+        return new ContentControl { Content = wrap, Focusable = false, IsTabStop = false };
     }
 
     private static FrameworkElement BuildPrompt(
@@ -349,7 +510,8 @@ public static class InAppDialog
         return dim;
     }
 
-    private static bool Show(DependencyObject? owner, string message, string title, bool yesNo, bool danger = false)
+    private static bool Show(DependencyObject? owner, string message, string title, bool yesNo, bool danger = false,
+        string? okText = null)
     {
         var window = ResolveWindow(owner);
         var root = window?.Content as UIElement;
@@ -376,10 +538,10 @@ public static class InAppDialog
             frame.Continue = false;
         }
 
-        var overlay = BuildOverlay(title, message, yesNo, Close, danger);
+        var overlay = BuildOverlay(title, message, yesNo, Close, danger, okText, out var focusTarget);
         adorner = new OverlayAdorner(root, overlay);
         layer.Add(adorner);
-        overlay.Loaded += (_, _) => Keyboard.Focus(overlay);
+        overlay.Loaded += (_, _) => Keyboard.Focus(focusTarget);
         overlay.Focus();
 
         Dispatcher.PushFrame(frame);
@@ -387,7 +549,7 @@ public static class InAppDialog
     }
 
     private static FrameworkElement BuildOverlay(string title, string message, bool yesNo, Action<bool> close,
-        bool danger = false)
+        bool danger, string? okText, out IInputElement focusTarget)
     {
         var dim = new Grid
         {
@@ -431,21 +593,25 @@ public static class InAppDialog
             HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, 18, 0, 0),
         };
+        // 同 Web uiModal：[取消][确定]，取消在左、确定在右
+        focusTarget = dim;
         if (yesNo)
         {
-            var no = MakeButton(I18n.Tr("否"), primary: false);
-            no.Click += (_, _) => close(false);
-            buttons.Children.Add(no);
-            var yes = MakeButton(I18n.Tr("是"), primary: !danger);
+            var cancel = MakeButton(I18n.Tr("取消"), primary: false);
+            cancel.Click += (_, _) => close(false);
+            buttons.Children.Add(cancel);
+            var ok = MakeButton(okText ?? I18n.Tr("确定"), primary: !danger);
             if (danger && Application.Current?.TryFindResource("DangerButton") is Style dangerStyle)
-                yes.Style = dangerStyle;
-            yes.Margin = new Thickness(8, 0, 0, 0);
-            yes.Click += (_, _) => close(true);
-            buttons.Children.Add(yes);
+                ok.Style = dangerStyle;
+            ok.Margin = new Thickness(8, 0, 0, 0);
+            ok.Click += (_, _) => close(true);
+            buttons.Children.Add(ok);
+            if (danger)
+                focusTarget = cancel;   // 危险操作：初始焦点落在「取消」（同 Web）
         }
         else
         {
-            var ok = MakeButton(I18n.Tr("确定"), primary: true);
+            var ok = MakeButton(okText ?? I18n.Tr("确定"), primary: true);
             ok.Click += (_, _) => close(true);
             buttons.Children.Add(ok);
         }
@@ -453,6 +619,8 @@ public static class InAppDialog
         card.Child = panel;
         dim.Children.Add(card);
 
+        // 点遮罩 = 取消（同 Web core.js 的 #modal click）；提示框则是关闭
+        dim.MouseLeftButtonDown += (_, e) => { if (e.OriginalSource == dim) close(!yesNo); };
         dim.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter && !danger)

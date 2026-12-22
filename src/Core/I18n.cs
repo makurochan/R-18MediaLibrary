@@ -582,6 +582,30 @@ public static class I18n
         ["暂停"] = new() { ["zh_TW"] = "暫停", ["ja"] = "一時停止", ["en"] = "Pause" },
         ["{n} 秒"] = new() { ["zh_TW"] = "{n} 秒", ["ja"] = "{n} 秒", ["en"] = "{n}s" },
         ["{n} 分钟"] = new() { ["zh_TW"] = "{n} 分鐘", ["ja"] = "{n} 分", ["en"] = "{n} min" },
+        // ---------- 媒体库：作品文件 / 看图 / 音频条（2026-12 按钮对齐 Web）----------
+        ["此文件夹为空"] = new() { ["zh_TW"] = "此資料夾為空", ["ja"] = "このフォルダーは空です", ["en"] = "This folder is empty" },
+        ["加载中…"] = new() { ["zh_TW"] = "載入中…", ["ja"] = "読み込み中…", ["en"] = "Loading…" },
+        ["移动失败："] = new() { ["zh_TW"] = "移動失敗：", ["ja"] = "移動に失敗しました：", ["en"] = "Move failed: " },
+        ["删除失败："] = new() { ["zh_TW"] = "刪除失敗：", ["ja"] = "削除に失敗しました：", ["en"] = "Delete failed: " },
+        ["上一个"] = new() { ["zh_TW"] = "上一個", ["ja"] = "前へ", ["en"] = "Previous" },
+        ["下一个"] = new() { ["zh_TW"] = "下一個", ["ja"] = "次へ", ["en"] = "Next" },
+        ["播放 / 暂停"] = new() { ["zh_TW"] = "播放 / 暫停", ["ja"] = "再生 / 一時停止", ["en"] = "Play / Pause" },
+        ["播放列表"] = new() { ["zh_TW"] = "播放清單", ["ja"] = "プレイリスト", ["en"] = "Playlist" },
+        ["上一曲"] = new() { ["zh_TW"] = "上一曲", ["ja"] = "前の曲", ["en"] = "Previous track" },
+        ["下一曲"] = new() { ["zh_TW"] = "下一曲", ["ja"] = "次の曲", ["en"] = "Next track" },
+        ["音量"] = new() { ["zh_TW"] = "音量", ["ja"] = "音量", ["en"] = "Volume" },
+        ["静音"] = new() { ["zh_TW"] = "靜音", ["ja"] = "ミュート", ["en"] = "Mute" },
+        ["睡眠定时"] = new() { ["zh_TW"] = "睡眠定時", ["ja"] = "スリープタイマー", ["en"] = "Sleep timer" },
+        ["关闭定时"] = new() { ["zh_TW"] = "關閉定時", ["ja"] = "タイマーを解除", ["en"] = "Timer off" },
+        ["播放完当前"] = new() { ["zh_TW"] = "播放完目前", ["ja"] = "この曲の終わりまで", ["en"] = "End of current track" },
+        ["本曲放完即停"] = new() { ["zh_TW"] = "本曲播完即停", ["ja"] = "この曲の再生後に停止", ["en"] = "Stop after this track" },
+        ["自定义分钟"] = new() { ["zh_TW"] = "自訂分鐘", ["ja"] = "分数を入力", ["en"] = "Custom minutes" },
+        ["至少选两张：按文件名顺序，相邻两张分别作为一段的首帧和尾帧，由 AI 补出中间的动作。Shift + 点击可连选一段。"] = new()
+        {
+            ["zh_TW"] = "至少選兩張：按檔名順序，相鄰兩張分別作為一段的首幀和尾幀，由 AI 補出中間的動作。Shift + 點擊可連選一段。",
+            ["ja"] = "2 枚以上選択：ファイル名順に、隣り合う 2 枚を各区間の最初と最後のフレームにして、間の動きを AI が補完します。Shift + クリックで範囲選択。",
+            ["en"] = "Pick at least two: in file-name order, each adjacent pair becomes the first and last frame of a segment and AI fills in the motion. Shift + click selects a range."
+        },
         ["移动中…"] = new() { ["zh_TW"] = "移動中…", ["ja"] = "移動中…", ["en"] = "Moving…" },
         ["删除中…"] = new() { ["zh_TW"] = "刪除中…", ["ja"] = "削除中…", ["en"] = "Deleting…" },
         ["确定删除《{name}》吗？\n作品文件夹内的全部文件与数据库记录都会被删除，且无法恢复。"] = new()
@@ -816,6 +840,166 @@ public static class I18n
             ["zh_TW"] = "✓ 已連線（圖床現有 {count} 張）",
             ["ja"] = "✓ 接続済み（画像ホスト上に {count} 枚）",
             ["en"] = "✓ Connected ({count} images on host)"
+        },
+
+        // ---------- 下载列表（确认框文案对齐 Web、复制链接反馈）----------
+        ["确认"] = new() { ["zh_TW"] = "確認", ["ja"] = "確認", ["en"] = "Confirm" },
+        ["清除"] = new() { ["zh_TW"] = "清除", ["ja"] = "クリア", ["en"] = "Clear" },
+        ["已复制"] = new() { ["zh_TW"] = "已複製", ["ja"] = "コピーしました", ["en"] = "Copied" },
+        ["复制失败"] = new() { ["zh_TW"] = "複製失敗", ["ja"] = "コピー失敗", ["en"] = "Copy failed" },
+
+        // ---------- 弹窗 / 设置页 / 作品监控（按钮对齐 Web）----------
+        ["确定"] = new() { ["zh_TW"] = "確定", ["ja"] = "OK", ["en"] = "OK" },
+        ["浏览"] = new() { ["zh_TW"] = "瀏覽", ["ja"] = "参照", ["en"] = "Browse" },
+        ["退出登录"] = new() { ["zh_TW"] = "登出", ["ja"] = "ログアウト", ["en"] = "Log out" },
+        ["无效"] = new() { ["zh_TW"] = "無效", ["ja"] = "無効", ["en"] = "Invalid" },
+        ["连接失败"] = new() { ["zh_TW"] = "連線失敗", ["ja"] = "接続失敗", ["en"] = "Connection failed" },
+        ["已连接（图床现有 {count} 张）"] = new()
+        {
+            ["zh_TW"] = "已連線（圖床現有 {count} 張）",
+            ["ja"] = "接続済み（画像ホスト上に {count} 枚）",
+            ["en"] = "Connected ({count} images on host)"
+        },
+        ["将「{name}」下载到哪个媒体库"] = new()
+        {
+            ["zh_TW"] = "將「{name}」下載到哪個媒體庫",
+            ["ja"] = "「{name}」をどのライブラリにダウンロードしますか",
+            ["en"] = "Which library should \"{name}\" be downloaded to?"
+        },
+        ["从媒体库「{name}」移除文件夹？\n{folder}\n\n只是不再把它算进这个媒体库，盘上的文件不会删除。"] = new()
+        {
+            ["zh_TW"] = "從媒體庫「{name}」移除資料夾？\n{folder}\n\n只是不再把它算進這個媒體庫，磁碟上的檔案不會刪除。",
+            ["ja"] = "ライブラリ「{name}」からフォルダを外しますか？\n{folder}\n\nライブラリの対象から外すだけで、ディスク上のファイルは削除されません。",
+            ["en"] = "Remove this folder from library \"{name}\"?\n{folder}\n\nIt is only excluded from the library; files on disk are not deleted."
+        },
+        ["删除用户「{name}」？\n其登录会话立即失效，下次从门户登录时会重新创建。"] = new()
+        {
+            ["zh_TW"] = "刪除使用者「{name}」？\n其登入工作階段立即失效，下次從入口網站登入時會重新建立。",
+            ["ja"] = "ユーザー「{name}」を削除しますか？\nログインセッションは直ちに無効になり、次回ポータルからログインすると再作成されます。",
+            ["en"] = "Delete user \"{name}\"?\nTheir session ends immediately; the user is recreated on the next portal login."
+        },
+        ["不再监控「{name}」？\n已经下载的作品不受影响。"] = new()
+        {
+            ["zh_TW"] = "不再監控「{name}」？\n已經下載的作品不受影響。",
+            ["ja"] = "「{name}」の監視をやめますか？\nダウンロード済みの作品には影響しません。",
+            ["en"] = "Stop watching \"{name}\"?\nWorks already downloaded are not affected."
+        },
+        ["不再监控「{name}」的收藏？\n已经下载的作品不受影响。"] = new()
+        {
+            ["zh_TW"] = "不再監控「{name}」的收藏？\n已經下載的作品不受影響。",
+            ["ja"] = "「{name}」のブックマーク監視をやめますか？\nダウンロード済みの作品には影響しません。",
+            ["en"] = "Stop watching bookmarks of \"{name}\"?\nWorks already downloaded are not affected."
+        },
+        ["开启收藏监控"] = new() { ["zh_TW"] = "開啟收藏監控", ["ja"] = "ブックマーク監視を開始", ["en"] = "Watch bookmarks" },
+        ["只要新收藏"] = new() { ["zh_TW"] = "只要新收藏", ["ja"] = "新しいブックマークのみ", ["en"] = "New bookmarks only" },
+        ["从现在起，只下载今后新收藏的作品"] = new()
+        {
+            ["zh_TW"] = "從現在起，只下載今後新收藏的作品",
+            ["ja"] = "今後新たにブックマークした作品だけをダウンロード",
+            ["en"] = "Only download works bookmarked from now on"
+        },
+        ["获取历史收藏"] = new() { ["zh_TW"] = "取得歷史收藏", ["ja"] = "過去のブックマークも取得", ["en"] = "Include existing bookmarks" },
+        ["已有的收藏也分批加入下载队列（每件间隔 {n} 秒防 429，数量多时要跑很久）"] = new()
+        {
+            ["zh_TW"] = "已有的收藏也分批加入下載佇列（每件間隔 {n} 秒防 429，數量多時要跑很久）",
+            ["ja"] = "既存のブックマークも順にキューへ追加（429 対策で 1 件ごとに {n} 秒間隔、件数が多いと長時間かかります）",
+            ["en"] = "Existing bookmarks are queued in batches too ({n}s between works to avoid 429; can take a long time)"
+        },
+
+        // ---------- 作品搜索：结果区空态 / 监控二选一 / 自动下载 / E-Hentai 看图覆盖层 ----------
+        ["加载失败，请重试"] = new() { ["zh_TW"] = "載入失敗，請重試", ["ja"] = "読み込みに失敗しました。再試行してください", ["en"] = "Failed to load, please retry" },
+        ["没有作品"] = new() { ["zh_TW"] = "沒有作品", ["ja"] = "作品がありません", ["en"] = "No works" },
+        ["无可下载"] = new() { ["zh_TW"] = "無可下載", ["ja"] = "ダウンロード対象なし", ["en"] = "Nothing to download" },
+        ["未找到作品"] = new() { ["zh_TW"] = "未找到作品", ["ja"] = "作品が見つかりません", ["en"] = "No works found" },
+        ["未找到该社团的作品"] = new() { ["zh_TW"] = "未找到該社團的作品", ["ja"] = "このサークルの作品が見つかりません", ["en"] = "No works found for this circle" },
+        ["{n} 个作品"] = new() { ["zh_TW"] = "{n} 個作品", ["ja"] = "{n} 作品", ["en"] = "{n} works" },
+        ["查询失败：{error}"] = new() { ["zh_TW"] = "查詢失敗：{error}", ["ja"] = "検索に失敗しました：{error}", ["en"] = "Search failed: {error}" },
+        ["作品号(RJ/BJ/VJ)、社团号(RG) 或 DLsite 链接"] = new()
+        {
+            ["zh_TW"] = "作品號(RJ/BJ/VJ)、社團號(RG) 或 DLsite 連結",
+            ["ja"] = "作品番号(RJ/BJ/VJ)、サークル番号(RG)、または DLsite のリンク",
+            ["en"] = "Work ID (RJ/BJ/VJ), circle ID (RG) or DLsite link"
+        },
+        ["请输入作品号(RJ/BJ/VJ)、社团号(RG) 或 DLsite 链接"] = new()
+        {
+            ["zh_TW"] = "請輸入作品號(RJ/BJ/VJ)、社團號(RG) 或 DLsite 連結",
+            ["ja"] = "作品番号(RJ/BJ/VJ)、サークル番号(RG)、または DLsite のリンクを入力してください",
+            ["en"] = "Enter a work ID (RJ/BJ/VJ), circle ID (RG) or DLsite link"
+        },
+        ["{id} {name}\n该作品已于 {time} 加入过下载，是否继续？"] = new()
+        {
+            ["zh_TW"] = "{id} {name}\n該作品已於 {time} 加入過下載，是否繼續？",
+            ["ja"] = "{id} {name}\nこの作品は {time} にダウンロード済みです。続けますか？",
+            ["en"] = "{id} {name}\nThis work was queued for download at {time}. Continue?"
+        },
+        ["只要新作品"] = new() { ["zh_TW"] = "只要新作品", ["ja"] = "新作のみ", ["en"] = "New works only" },
+        ["全部下载"] = new() { ["zh_TW"] = "全部下載", ["ja"] = "すべてダウンロード", ["en"] = "Download all" },
+        ["添加监控"] = new() { ["zh_TW"] = "新增監控", ["ja"] = "監視を追加", ["en"] = "Add watch" },
+        ["监控社团"] = new() { ["zh_TW"] = "監控社團", ["ja"] = "サークルを監視", ["en"] = "Watch circle" },
+        ["添加中…"] = new() { ["zh_TW"] = "新增中…", ["ja"] = "追加中…", ["en"] = "Adding…" },
+        ["添加监控失败"] = new() { ["zh_TW"] = "新增監控失敗", ["ja"] = "監視の追加に失敗しました", ["en"] = "Failed to add watch" },
+        ["从现在起，只下载今后新发布的作品"] = new()
+        {
+            ["zh_TW"] = "從現在起，只下載今後新發佈的作品",
+            ["ja"] = "今後新たに公開される作品だけをダウンロード",
+            ["en"] = "Only download works published from now on"
+        },
+        ["把现有作品也加入下载队列（数量可能很多）"] = new()
+        {
+            ["zh_TW"] = "把現有作品也加入下載佇列（數量可能很多）",
+            ["ja"] = "既存の作品もダウンロードキューに追加（数が多い場合があります）",
+            ["en"] = "Also queue existing works (may be many)"
+        },
+        ["监控「{name}」，发布新作品时自动下载。这位作家站上已有的作品要一并下载吗？"] = new()
+        {
+            ["zh_TW"] = "監控「{name}」，發佈新作品時自動下載。這位作家站上已有的作品要一併下載嗎？",
+            ["ja"] = "「{name}」を監視し、新作公開時に自動ダウンロードします。既存の作品もダウンロードしますか？",
+            ["en"] = "Watch \"{name}\" and auto-download new works. Download the artist's existing works too?"
+        },
+        ["不再监控「{name}」？\n已经下载的作品不受影响。"] = new()
+        {
+            ["zh_TW"] = "不再監控「{name}」？\n已經下載的作品不受影響。",
+            ["ja"] = "「{name}」の監視をやめますか？\nダウンロード済みの作品には影響しません。",
+            ["en"] = "Stop watching \"{name}\"?\nAlready downloaded works are not affected."
+        },
+        ["不再监控社团「{name}」？\n已经下载的作品不受影响。"] = new()
+        {
+            ["zh_TW"] = "不再監控社團「{name}」？\n已經下載的作品不受影響。",
+            ["ja"] = "サークル「{name}」の監視をやめますか？\nダウンロード済みの作品には影響しません。",
+            ["en"] = "Stop watching circle \"{name}\"?\nAlready downloaded works are not affected."
+        },
+        ["从现在起，只下载今后新发布的作品；论坛暂时没有资源的会在之后每轮再找"] = new()
+        {
+            ["zh_TW"] = "從現在起，只下載今後新發佈的作品；論壇暫時沒有資源的會在之後每輪再找",
+            ["ja"] = "今後公開される作品だけをダウンロード。フォーラムにまだ無いものは以降の各回で再検索します",
+            ["en"] = "Only download works published from now on; ones not yet on the forum are retried each round"
+        },
+        ["现有作品也逐个查找下载源并加入下载队列（已在库的跳过，数量多时要跑很久）"] = new()
+        {
+            ["zh_TW"] = "現有作品也逐個查找下載源並加入下載佇列（已在庫的略過，數量多時要跑很久）",
+            ["ja"] = "既存の作品も1件ずつ入手元を探してキューに追加（ライブラリにあるものは除外、件数が多いと長時間かかります）",
+            ["en"] = "Also find sources for existing works and queue them (skips ones in the library; can take long)"
+        },
+        ["开启后自动检测网盘并加入下载，无需逐个点击"] = new()
+        {
+            ["zh_TW"] = "開啟後自動檢測網盤並加入下載，無需逐個點擊",
+            ["ja"] = "オンにするとストレージを自動チェックしてダウンロードに追加します",
+            ["en"] = "When on, file hosts are checked and queued automatically"
+        },
+        ["入队中…"] = new() { ["zh_TW"] = "加入佇列中…", ["ja"] = "キュー追加中…", ["en"] = "Queuing…" },
+        ["搜索连接中"] = new() { ["zh_TW"] = "搜尋連結中", ["ja"] = "リンク検索中", ["en"] = "Finding links" },
+        ["搜索可用下载连接"] = new() { ["zh_TW"] = "搜尋可用下載連結", ["ja"] = "利用可能なリンクを検索中", ["en"] = "Finding download links" },
+        ["无可用下载连接"] = new() { ["zh_TW"] = "無可用下載連結", ["ja"] = "利用可能なリンクなし", ["en"] = "No download links" },
+        ["自动下载失败："] = new() { ["zh_TW"] = "自動下載失敗：", ["ja"] = "自動ダウンロード失敗：", ["en"] = "Auto download failed: " },
+        ["需赞助"] = new() { ["zh_TW"] = "需贊助", ["ja"] = "支援が必要", ["en"] = "Support required" },
+        ["第 {n} 页"] = new() { ["zh_TW"] = "第 {n} 頁", ["ja"] = "{n} ページ", ["en"] = "Page {n}" },
+        ["正在加载…"] = new() { ["zh_TW"] = "正在載入…", ["ja"] = "読み込み中…", ["en"] = "Loading…" },
+        ["取不到这一页的图片"] = new() { ["zh_TW"] = "取不到這一頁的圖片", ["ja"] = "このページの画像を取得できません", ["en"] = "Could not load this page" },
+        ["E-Hentai 看图额度已用尽，额度恢复后再看"] = new()
+        {
+            ["zh_TW"] = "E-Hentai 看圖額度已用盡，額度恢復後再看",
+            ["ja"] = "E-Hentai の閲覧上限に達しました。回復後にご覧ください",
+            ["en"] = "E-Hentai image limit reached; try again after it resets"
         },
     };
 }

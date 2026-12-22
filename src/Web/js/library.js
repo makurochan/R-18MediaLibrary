@@ -11,7 +11,7 @@ async function renderLibs() {
     onEdit: () => openLibSettings(l.name, () => { if (section === 'medialib' && stack.length === 1) render(); }),
     editIcon: '⚙', editTitle: '媒体库设置',
     onClick: () => pushView('libview', { lib: l.name, mode: l.view === 'makers' ? 'makers' : 'works' }),
-  }), '个媒体库', { label: '新建媒体库', onClick: createLibFromHome });
+  }), '', { label: '新建媒体库', onClick: createLibFromHome });   // 首页不显示「共 N 个媒体库」计数行
 }
 // 网格末尾的虚线卡：建好后直接打开该库的设置弹框，好接着添加文件夹（新库还没有文件夹，进去也是空的）
 async function createLibFromHome() {
@@ -149,9 +149,16 @@ async function renderWorks(url, title, sortable) {
 }
 
 // 作用域作品搜索：媒体库根搜全部库 / 库内搜该库 / 标签·形式社团页搜对应分组（服务端 LIKE，对齐 WPF）
+const SCOPED_SEARCH_VIEWS = ['libs', 'libview', 'makers'];
 let searchGen = 0;
-async function scopedWorkSearch(st, kw, gen) {
+// render 重画作用域视图时框里还有词（从详情返回、切分区回来）：标题照原视图写，内容直接是搜索结果
+async function renderScopedSearch(st, kw) {
   const ctx = st.ctx || {};
+  $('title').textContent = st.view === 'libs' ? '媒体库' : st.view === 'libview' ? ctx.lib : (ctx.genre || ctx.type || ctx.lib || '作品社团');
+  await scopedWorkSearch(st, kw, ++searchGen);
+}
+async function scopedWorkSearch(st, kw, gen) {
+  const ctx = st.ctx || {}, rg = renderGen;
   const q = new URLSearchParams(); q.set('kw', kw); q.set('sort', workSort);
   if (st.view === 'libview') { if (ctx.lib) q.set('lib', ctx.lib); }
   else if (st.view === 'makers') {
@@ -161,9 +168,10 @@ async function scopedWorkSearch(st, kw, gen) {
   }
   // libs 根：不带范围参数 → 搜全部库
   let d; try { d = await api('/api/searchworks?' + q); } catch (e) { return; }
-  if (gen !== searchGen) return;   // 已有更新的搜索请求
+  if (gen !== searchGen || rg !== renderGen) return;   // 已有更新的搜索请求 / 已离开本页
   const works = d.works || [];
   $('sort').hidden = true;
+  $('libToggle').hidden = true;   // 搜索结果一律是作品，「显示作品 / 显示社团」在这里没有意义（清空搜索词即回原视图）
   $('count').textContent = `搜索到 ${works.length} 个作品`;
   lazyCards($('content'), works, makeWorkCard, '没有匹配的作品');
 }

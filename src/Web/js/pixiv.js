@@ -1,6 +1,6 @@
 // pixiv.js ——「作品搜索」分区里的 pixiv 数据源：搜作品 → 选作品 → 批量/单件下载。
 // 与 FANBOX / E-Hentai 一样只做搜索与下载，不含媒体库浏览：下好的作品落在磁盘的媒体库目录里。
-// 工具栏（来源下拉 + 输入框 + 查询 + 下载 + 返回）由 search.js 统一提供，本模块只负责两个结果面板：
+// 工具栏（返回 + 来源下拉 + 输入框 + 查询 + 下载）由 search.js 统一提供，本模块只负责两个结果面板：
 //   pxListPane   搜索结果：作品网格 + 卡内按钮选择 + 批量下载（下拉到底翻页）
 //   pxDetailPane 单件作品内容：封面 + 字段 + 说明，整篇的图竖排铺在页尾
 // 层级只有两级（搜索即出作品，没有 FANBOX 那种「作家」中间层）。
@@ -205,13 +205,13 @@ function pxAppend(grid, items) {
   grid.appendChild(frag);
 }
 
-// 左上角标：形式 + 分级/AI 合成一格（卡上只有左右两个角标位，右边留给张数）
+// 右上角标：形式 + 分级/AI 合成一格（卡上只有左右两个角标位，左上留给张数）
 function pxTagText(a) {
   const extra = [a.restrict, a.ai ? 'AI' : ''].filter(Boolean).join(' · ');
   return extra ? `${a.type} · ${extra}` : a.type;
 }
 
-// 作品卡：结构与 FANBOX / E-Hentai 一致——封面占 2/3，底部标题 + 常驻操作按钮行。
+// 作品卡：结构与 FANBOX / E-Hentai 一致——封面占 2/3（卡片 2:3），底部标题 + 常驻操作按钮行。
 // 未下载：[选择/已选] [下载]；已入库/下载中：禁用的状态按钮。点卡片本体进详情。
 function pxMakeCard(a) {
   const done = a.state === '已品悦';
@@ -339,7 +339,7 @@ async function pxOpenArtwork(a) {
 function pxRenderArtwork(box, a, images) {
   const done = a.state === '已品悦';
 
-  // 下载这一件的按钮在共用工具栏上（查询 与 返回 之间），详情页自己不再另起一条操作条
+  // 下载这一件的按钮在共用工具栏上（排在「查询」之后，返回在最左），详情页自己不再另起一条操作条
   pxDetail = { id: a.id, state: a.state || '' };
   pxUpdateToolbarBtns();
 
@@ -429,7 +429,7 @@ async function pxEnqueueNow(ids, btn) {
   let lib = '', folder = '';
   const t = await api('/api/downtargets');
   if (t.libs && t.libs.length) {
-    const target = await pickTarget(t.libs, 'pixiv');
+    const target = await pickTarget(t.libs, 'Pixiv');
     if (!target) return;
     lib = target.lib; folder = target.folder;
   }
