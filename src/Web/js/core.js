@@ -146,7 +146,7 @@ const SECTIONS = [
   { key: 'settings', label: '系统设置',                     icon: '⚙' },
 ];
 const MAKER_SORTS = ['作品数 多→少', '作品数 少→多', '社团名 A→Z'];
-const WORK_SORTS  = ['发售日 新→旧', '发售日 旧→新', 'RJ号 新→旧', 'RJ号 旧→新'];
+const WORK_SORTS  = ['入库时间 新→旧', '入库时间 旧→新', '发售日 新→旧', '发售日 旧→新', 'RJ号 新→旧', 'RJ号 旧→新'];
 const AGE = { '1': '全年龄', '2': 'R-15', '3': 'R-18' };
 const VIDEO_EXTS = ['.mp4', '.mkv', '.avi', '.wmv', '.mov', '.flv', '.webm', '.m4v', '.ts', '.mpg', '.mpeg'];
 const AUDIO_EXTS = ['.mp3', '.wav', '.flac', '.m4a', '.aac', '.ogg', '.wma', '.opus'];

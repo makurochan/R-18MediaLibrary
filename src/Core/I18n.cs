@@ -122,6 +122,7 @@ public static class I18n
             ["en"] = "Failed to load gallery info",
         },
         ["取不到预览图"] = new() { ["zh_TW"] = "取不到預覽圖", ["ja"] = "プレビュー画像を取得できません", ["en"] = "No preview available" },
+        ["E-Hentai 看图额度已用尽，已暂停加载图片（额度恢复后重新打开本篇即可）"] = new() { ["zh_TW"] = "E-Hentai 看圖額度已用盡，已暫停載入圖片（額度恢復後重新打開本篇即可）", ["ja"] = "E-Hentai の画像閲覧上限に達したため、画像の読み込みを停止しました（上限回復後に開き直してください）", ["en"] = "E-Hentai image quota exceeded; image loading paused (reopen this gallery once the quota recovers)" },
         ["原名"] = new() { ["zh_TW"] = "原名", ["ja"] = "原題", ["en"] = "Original title" },
         ["社团/作者"] = new() { ["zh_TW"] = "社團/作者", ["ja"] = "サークル/作者", ["en"] = "Circle / artist" },
         ["分类"] = new() { ["zh_TW"] = "分類", ["ja"] = "カテゴリ", ["en"] = "Category" },
@@ -142,6 +143,7 @@ public static class I18n
             ["en"] = "Preview shows the first {n} of {m} pages; download to get them all.",
         },
         ["在站点打开"] = new() { ["zh_TW"] = "在站點開啟", ["ja"] = "サイトで開く", ["en"] = "Open on site" },
+        ["打开"] = new() { ["zh_TW"] = "開啟", ["ja"] = "開く", ["en"] = "Open" },
         ["正在抓取图片清单 {i}/{n}：{title}"] = new()
         {
             ["zh_TW"] = "正在抓取圖片清單 {i}/{n}：{title}",
@@ -578,6 +580,8 @@ public static class I18n
         ["无法显示该图片"] = new() { ["zh_TW"] = "無法顯示該圖片", ["ja"] = "この画像を表示できません", ["en"] = "Cannot display this image" },
         ["播放"] = new() { ["zh_TW"] = "播放", ["ja"] = "再生", ["en"] = "Play" },
         ["暂停"] = new() { ["zh_TW"] = "暫停", ["ja"] = "一時停止", ["en"] = "Pause" },
+        ["{n} 秒"] = new() { ["zh_TW"] = "{n} 秒", ["ja"] = "{n} 秒", ["en"] = "{n}s" },
+        ["{n} 分钟"] = new() { ["zh_TW"] = "{n} 分鐘", ["ja"] = "{n} 分", ["en"] = "{n} min" },
         ["移动中…"] = new() { ["zh_TW"] = "移動中…", ["ja"] = "移動中…", ["en"] = "Moving…" },
         ["删除中…"] = new() { ["zh_TW"] = "刪除中…", ["ja"] = "削除中…", ["en"] = "Deleting…" },
         ["确定删除《{name}》吗？\n作品文件夹内的全部文件与数据库记录都会被删除，且无法恢复。"] = new()
@@ -636,6 +640,8 @@ public static class I18n
         ["作品数 多→少"] = new() { ["zh_TW"] = "作品數 多→少", ["ja"] = "作品数 多→少", ["en"] = "Works ↓" },
         ["作品数 少→多"] = new() { ["zh_TW"] = "作品數 少→多", ["ja"] = "作品数 少→多", ["en"] = "Works ↑" },
         ["社团名 A→Z"] = new() { ["zh_TW"] = "社團名 A→Z", ["ja"] = "サークル名 A→Z", ["en"] = "Maker A→Z" },
+        ["入库时间 新→旧"] = new() { ["zh_TW"] = "入庫時間 新→舊", ["ja"] = "追加日 新→旧", ["en"] = "Added ↓" },
+        ["入库时间 旧→新"] = new() { ["zh_TW"] = "入庫時間 舊→新", ["ja"] = "追加日 旧→新", ["en"] = "Added ↑" },
         ["发售日 新→旧"] = new() { ["zh_TW"] = "發售日 新→舊", ["ja"] = "販売日 新→旧", ["en"] = "Date ↓" },
         ["发售日 旧→新"] = new() { ["zh_TW"] = "發售日 舊→新", ["ja"] = "販売日 旧→新", ["en"] = "Date ↑" },
         ["RJ号 新→旧"] = new() { ["zh_TW"] = "RJ號 新→舊", ["ja"] = "RJ番号 新→旧", ["en"] = "RJ ↓" },

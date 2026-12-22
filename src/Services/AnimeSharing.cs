@@ -152,7 +152,14 @@ public static class AnimeSharing
             }
 
             if (hrefList.Count == 0)
+            {
+                // 确实是帖子页（认得出标题）、且用的是 debrid-link 的真实支持列表时才下「没有链接」的结论：
+                // 兜底列表比真实列表短，认不出的页面（验证页之类）也不能算数
+                if (title != null && !DebridLinkClient.DomainsAreFallback)
+                    AsDeadPosts.Mark(threadPath, AsDeadPosts.NoLink);
                 return (new List<string>(), title);
+            }
+            AsDeadPosts.Unmark(threadPath, AsDeadPosts.NoLink);   // 帖子被编辑补上了链接
             if (hrefList.Count > 1)
             {
                 var notMp3 = hrefList.Where(h => !h.Contains("mp3")).ToList();
@@ -167,6 +174,7 @@ public static class AnimeSharing
             when (e.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone)
         {
             Logger.Warning($"AS 帖子 {threadPath} 已不存在（{e.StatusCode}）");
+            AsDeadPosts.Mark(threadPath, AsDeadPosts.NoLink);
             return (new List<string>(), null);
         }
         catch (Exception e)

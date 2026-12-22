@@ -192,6 +192,12 @@ public static class MediaLibraryService
                     continue;
                 var sets = new List<string> { "\"state\" = @state" };
                 var args = new List<(string, object?)> { ("@state", state), ("@rj", rj) };
+                if (state == "已品悦" && cur.State != state)
+                {
+                    // 刚进媒体库才记入库时间；已在库里的作品重扫 / 换库不动它
+                    sets.Add("\"lib_time\" = @now");
+                    args.Add(("@now", now));
+                }
                 if (library != null)
                 {
                     sets.Add("\"library\" = @lib");
@@ -213,10 +219,10 @@ public static class MediaLibraryService
             else
             {
                 writes.Add((
-                    "INSERT INTO \"works\" (\"work_id\", \"state\", \"library\", \"folder\", \"down_time\") " +
-                    "VALUES (@rj, @state, @lib, @folder, @now)",
+                    "INSERT INTO \"works\" (\"work_id\", \"state\", \"library\", \"folder\", \"down_time\", \"lib_time\") " +
+                    "VALUES (@rj, @state, @lib, @folder, @now, @libTime)",
                     [("@rj", rj), ("@state", state), ("@lib", library),
-                     ("@folder", folder), ("@now", now)]));
+                     ("@folder", folder), ("@now", now), ("@libTime", state == "已品悦" ? now : null)]));
                 existing[rj] = null;   // 同一批里重复出现的作品号走 UPDATE，不再插第二行
                 current[rj] = (state, library, folder);
                 added++;

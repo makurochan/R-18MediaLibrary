@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ctrl="clr-namespace:R18MediaLibrary.Controls">
     <!-- 「作品搜索」分区里 E-Hentai 来源的结果区（对齐 Web 端 src/Web/js/ehentai.js 的两个面板）。
-         工具栏（来源下拉 + 输入框 + 查询 + 返回搜索结果）由宿主 SearchPage 统一提供，本控件只管结果。
+         工具栏（返回搜索结果 + 来源下拉 + 输入框 + 查询 + 详情页的下载 / 打开）由宿主 SearchPage 统一提供，本控件只管结果。
          层级只有两级：results（画廊网格）/ detail（单本画廊内容），没有 FANBOX 那种「作家」中间层。 -->
     <Grid>
         <Grid.RowDefinitions>
@@ -32,17 +32,7 @@
             </Grid>
         </Border>
 
-        <!-- 详情操作条（Web ehRenderGallery 的 .toolbar）：左「下载本篇」，右「在站点打开」。
-             与 SelectBar 同占第 0 行（按层级互斥显示），放在滚动区之外，常驻页顶 -->
-        <Border x:Name="DetailBar" Grid.Row="0" Style="{StaticResource ToolbarCard}" Visibility="Collapsed">
-            <DockPanel LastChildFill="False">
-                <Button x:Name="DetailDownloadButton" DockPanel.Dock="Left"
-                        Style="{StaticResource AccentButton}"
-                        Click="DetailDownload_Click" Content="下载本篇" />
-                <Button x:Name="DetailOpenSiteButton" DockPanel.Dock="Right"
-                        Click="DetailOpenSite_Click" Content="在站点打开" />
-            </DockPanel>
-        </Border>
+        <!-- 详情页没有自己的操作条：「下载 / 打开」在宿主 SearchPage 的搜索栏上（对齐 Web ehUpdateToolbarBtns） -->
 
         <Grid Grid.Row="1">
             <!-- 画廊卡网格：排布与媒体库作品卡一致（同 Web .grid.cards） -->
@@ -155,7 +145,7 @@
 
             <!-- 画廊详情（对齐 Web 的 ehRenderGallery）：上半封面 + 字段（Web .detail > .dtop > .gallery + .fields），
                  下半「全部图片（N 页）」整本缩略图网格（.ehgrid），下拉到底再翻下一列表页。
-                 顶部「下载本篇 / 在站点打开」操作条见上面的 DetailBar（在滚动区之外，常驻页顶）。 -->
+                 「下载 / 打开」在宿主 SearchPage 的搜索栏上。 -->
             <ScrollViewer x:Name="DetailPane" Visibility="Collapsed" ScrollChanged="DetailPane_ScrollChanged"
                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="0,0,8,0">
@@ -184,9 +174,12 @@
                                             Grid.IsSharedSizeScope="True" />
                             </Grid>
 
-                            <!-- 全部图片（Web h1.fb-subtitle + .ehgrid）：每格按站点给的单格尺寸，左下角页码 -->
+                            <!-- 全部图片（Web h1.fb-subtitle + .ehgrid）：每格按站点给的单格尺寸、按页码逐张显示该页真图，左下角页码 -->
                             <TextBlock x:Name="DetailPagesHeader" FontSize="17" FontWeight="SemiBold"
                                        Margin="0,22,0,0" Visibility="Collapsed" />
+                            <!-- .ehnotice：看图额度用尽的提示，红字 13px -->
+                            <TextBlock x:Name="DetailNotice" Visibility="Collapsed" Margin="0,10,0,0" FontSize="13"
+                                       Foreground="#F87171" TextWrapping="Wrap" />
                             <ItemsControl x:Name="DetailPages" Margin="0,10,0,0">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
@@ -210,11 +203,11 @@
                                             </Border.Style>
                                             <Grid Width="{Binding W}" Height="{Binding H}">
                                                 <Border CornerRadius="4" Background="{StaticResource ButtonBrush}" />
-                                                <Border CornerRadius="4">
-                                                    <Border.Background>
-                                                        <ImageBrush ImageSource="{Binding Thumb}" Stretch="UniformToFill" />
-                                                    </Border.Background>
-                                                </Border>
+                                                <Image Source="{Binding Thumb}" Stretch="Uniform" />
+                                                <!-- 加载中「…」/ 失败「✕」（Web .ehthumb.loading / .failed） -->
+                                                <TextBlock Text="{Binding Mark}" HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center" FontSize="18"
+                                                           Foreground="{StaticResource CaptionBrush}" />
                                                 <!-- .ehnum：左下页码，rgba(0,0,0,.66) 底、白字 11px -->
                                                 <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="3"
                                                         Background="#A8000000" CornerRadius="3" Padding="5,0">

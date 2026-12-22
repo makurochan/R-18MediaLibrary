@@ -154,9 +154,9 @@ public partial class MediaLibPage : UserControl
     private bool _workLevelCount;             // 计数文案样式：true=作品卡，false=分组卡
     private string _countUnit = "";           // 分组卡层级的单位文案（个社团/个媒体库/…）
 
-    // 排序状态：社团页按作品数，作品页按发售日（详见 MakerSortOptions / WorkSortOptions）
+    // 排序状态：社团页按作品数，作品页按入库时间（详见 MakerSortOptions / WorkSortOptions）
     private int _makerSort;   // 0=作品数↓ 1=作品数↑ 2=社团名
-    private int _workSort;    // 0=发售日↓ 1=发售日↑ 2=RJ号↓ 3=RJ号↑
+    private int _workSort;    // 0=入库时间↓ 1=入库时间↑ 2=发售日↓ 3=发售日↑ 4=RJ号↓ 5=RJ号↑
     private bool _suppressSort;  // 重填 SortBox 时抑制 SelectionChanged
 
     // 详情页下方的作品文件（原「查看作品」独立页并入详情）默认缩略图视图（false=文件列表）
@@ -1283,6 +1283,7 @@ public partial class MediaLibPage : UserControl
 
     private string[] WorkSortOptions =>
     [
+        I18n.Tr("入库时间 新→旧"), I18n.Tr("入库时间 旧→新"),
         I18n.Tr("发售日 新→旧"), I18n.Tr("发售日 旧→新"), I18n.Tr("RJ号 新→旧"), I18n.Tr("RJ号 旧→新"),
     ];
 
@@ -1297,10 +1298,12 @@ public partial class MediaLibPage : UserControl
     /// <summary>作品排序的 ORDER BY 子句；prefix 为表别名（标签流程下为 "w."）。</summary>
     private string WorkOrderClause(string prefix = "") => _workSort switch
     {
-        1 => $"ORDER BY {prefix}\"sell_date\" ASC",
-        2 => $"ORDER BY {prefix}\"work_id\" DESC",
-        3 => $"ORDER BY {prefix}\"work_id\" ASC",
-        _ => $"ORDER BY {prefix}\"sell_date\" DESC",
+        1 => $"ORDER BY {prefix}\"lib_time\" IS NULL, {prefix}\"lib_time\" ASC, {prefix}\"work_id\" ASC",
+        2 => $"ORDER BY {prefix}\"sell_date\" DESC",
+        3 => $"ORDER BY {prefix}\"sell_date\" ASC",
+        4 => $"ORDER BY {prefix}\"work_id\" DESC",
+        5 => $"ORDER BY {prefix}\"work_id\" ASC",
+        _ => $"ORDER BY {prefix}\"lib_time\" DESC, {prefix}\"work_id\" DESC",
     };
 
     /// <summary>用指定选项重填 SortBox 并选中当前排序，抑制由此触发的事件。</summary>

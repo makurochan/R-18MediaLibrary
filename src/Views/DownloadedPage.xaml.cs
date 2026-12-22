@@ -301,7 +301,8 @@ public partial class DownloadedPage : UserControl
     {
         if (row.State != "已下载")
             return;
-        Db.Execute("UPDATE \"works\" SET \"state\" = '已品悦' WHERE \"work_id\" = @w", ("@w", row.WorkId));
+        Db.Execute("UPDATE \"works\" SET \"state\" = '已品悦', \"lib_time\" = @t WHERE \"work_id\" = @w",
+            ("@w", row.WorkId), ("@t", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.ffffff")));
         Refresh();
     }
 }

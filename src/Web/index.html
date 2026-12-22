@@ -65,6 +65,14 @@
     <span id="vtitle" class="vtitle"></span>
   </div>
   <video id="vplayer" controls playsinline></video>
+  <div class="vbar">
+    <button class="icon-btn" id="vback" onclick="videoSeek(-1)">«</button>
+    <select id="vstep" onchange="setVideoStep(this.value)">
+      <option value="5">5 秒</option><option value="10">10 秒</option><option value="30">30 秒</option>
+      <option value="60">1 分钟</option><option value="180">3 分钟</option><option value="300">5 分钟</option>
+    </select>
+    <button class="icon-btn" id="vfwd" onclick="videoSeek(1)">»</button>
+  </div>
 </div>
 
 <!-- 远程串流：作品里的 Windows 程序在电脑上运行，画面传到这里操作（stream.js） -->

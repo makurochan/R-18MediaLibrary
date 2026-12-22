@@ -21,9 +21,10 @@ public static class PostCombiner
     /// <summary>
     /// 从一帖抓到的全部网盘链接里组合出一套分卷集。
     /// <paramref name="alive"/> 返回 false 时（如占位行被删除）中途取消，返回 null。
+    /// <paramref name="checks"/> 给了就把每条检测过的链接与结果记进去（供 <see cref="AsDeadPosts.NoteChecks"/> 判整帖失效）。
     /// </summary>
     public static async Task<PostAssembly?> AssembleAsync(
-        List<string> urls, HttpClient client, Func<bool>? alive = null)
+        List<string> urls, HttpClient client, Func<bool>? alive = null, Dictionary<string, bool>? checks = null)
     {
         // 分卷标识(PartKey) -> 候选链接（各网盘同名分卷聚在一起，供互相补齐）
         var byPart = new Dictionary<string, List<(int Rank, string Host, string Url)>>();
@@ -47,7 +48,7 @@ public static class PostCombiner
 
         var chosen = new List<string>();
         var rgParts = 0;
-        var cache = new Dictionary<string, bool>();   // 同一链接只检测一次
+        var cache = checks ?? new Dictionary<string, bool>();   // 同一链接只检测一次
         foreach (var pk in required)
         {
             if (!byPart.TryGetValue(pk, out var cands))

@@ -85,13 +85,18 @@ function renderSearchArea() {
   // FANBOX 作家监控没有工具栏入口：列表与间隔在「系统设置 → FANBOX 作家监控」里管，
   // 这里只保留作家主页选择条上的「+ 监控作家」（加监控本就要先选到作家）
   const ehBack = el('button', 'icon-btn', '返回搜索结果'); ehBack.id = 'ehBackBtn'; ehBack.style.display = 'none'; ehBack.onclick = ehGoBackToList;
+  // E-Hentai 详情页的「下载 / 打开」：同样常驻工具栏，详情页自己不另起操作条
+  const ehDl = el('button', 'icon-btn primary', '下载'); ehDl.id = 'ehDlPostBtn'; ehDl.style.display = 'none';
+  ehDl.onclick = ehDownloadDetail;
+  const ehOpen = el('a', 'icon-btn', '打开'); ehOpen.id = 'ehOpenBtn'; ehOpen.style.display = 'none';
+  ehOpen.title = '在站点打开'; ehOpen.target = '_blank'; ehOpen.rel = 'noreferrer';
   // pixiv 详情页的「下载 / 返回」：与 FANBOX 同样常驻工具栏，详情页自己不另起操作条
   const pxDl = el('button', 'icon-btn primary', '下载'); pxDl.id = 'pxDlPostBtn'; pxDl.style.display = 'none';
   pxDl.onclick = pxDownloadDetail;
   const pxBack = el('button', 'icon-btn', '返回'); pxBack.id = 'pxBackBtn'; pxBack.style.display = 'none'; pxBack.onclick = pxGoBackToList;
 
   // 返回按钮一律放在工具栏最左（各来源的返回互斥显示，同一时刻至多一颗）；? 按当前来源打开对应章节
-  bar.append(backList, fbBack, ehBack, pxBack, src, inp, btn, autoAll, dlWatch, fbDl, pxDl, helpButton());
+  bar.append(backList, fbBack, ehBack, pxBack, src, inp, btn, autoAll, dlWatch, fbDl, ehDl, ehOpen, pxDl, helpButton());
   host.appendChild(bar);
 
   // DLsite：社团网格与帖子列表分两个 pane（进帖子列表时只隐藏社团 pane，保留 DOM 与后台扫描，返回即缓存恢复）
@@ -143,11 +148,13 @@ function applySearchSource() {
   const fbBack = $('fbBackBtn'); if (fbBack) fbBack.style.display = 'none';
   const fbDl = $('fbDlPostBtn'); if (fbDl) fbDl.style.display = 'none';
   const ehBack = $('ehBackBtn'); if (ehBack) ehBack.style.display = 'none';
+  const ehDl = $('ehDlPostBtn'); if (ehDl) ehDl.style.display = 'none';
+  const ehOpen = $('ehOpenBtn'); if (ehOpen) ehOpen.style.display = 'none';
   const pxBack = $('pxBackBtn'); if (pxBack) pxBack.style.display = 'none';
   const pxDl = $('pxDlPostBtn'); if (pxDl) pxDl.style.display = 'none';
   if (dl) updateBackListBtn();
   else if (fbOn) fbUpdateToolbarBtns();
-  else if (ehOn) ehUpdateBackBtn();
+  else if (ehOn) ehUpdateToolbarBtns();
   else pxUpdateToolbarBtns();
 }
 
@@ -226,7 +233,7 @@ async function runWorkSearch(id) {
   }
   if (!d.results.length) { showEmpty('无匹配数据'); return; }
   box.innerHTML = '';
-  $('count').textContent = `${d.work.name || d.id} · ${d.results.length} 个帖子`;
+  $('count').textContent = '';
   const posts = [];
   d.results.forEach(r => {
     const c = el('div', 'post');
@@ -240,7 +247,13 @@ async function runWorkSearch(id) {
     const statusEl = el('div', 'rstatus', '待扫描'); statusEl.style.color = 'var(--muted)'; head.appendChild(statusEl);
     const hostsEl = el('div', 'rhosts');
     c.append(head, hostsEl);
-    const post = { url: r.url, statusEl, hostsEl, scanned: false, scanning: false };
+    // dead：已确认下不了的帖子（nolink 没链接 / invalid 链接全失效），自动扫描跳过，点击仍可重扫
+    const post = { url: r.url, statusEl, hostsEl, scanned: false, scanning: false, dead: r.dead || '' };
+    if (post.dead) {
+      statusEl.textContent = post.dead === 'invalid' ? '链接已失效' : '无下载链接';
+      statusEl.style.color = post.dead === 'invalid' ? '#f87171' : 'var(--muted)';
+      statusEl.title = '已确认，自动扫描跳过；点击可重新扫描';
+    }
     // 点击未扫描的帖子可手动补扫（自动扫描命中并停止后，仍可点击后续帖子）
     head.onclick = () => { if (!post.scanning && !post.scanned) scanPost(id, post, workGen); };
     // 手动组合下载：优先 rapidgator，失效分卷用其它网盘同名分卷补齐后一并下载
@@ -253,14 +266,21 @@ async function runWorkSearch(id) {
   });
   autoScanPosts(id, gen, posts);
 }
-// 从上到下自动扫描帖子，命中含有效下载的帖子即停止
+// 从上到下自动扫描帖子，命中含有效下载的帖子即停止；已确认下不了的帖子跳过
 async function autoScanPosts(id, gen, posts) {
   for (const post of posts) {
     if (gen !== workGen) return;
-    if (post.scanned || post.scanning) continue;
+    if (post.scanned || post.scanning || post.dead) continue;
     const valid = await scanPost(id, post, gen);
     if (gen !== workGen) return;
     if (valid) return;
+  }
+  // 帖子全是死帖：作品记成「AS · 无」，社团网格里的卡片角标随之更新
+  if (posts.length && posts.every(p => p.dead)) {
+    let r;
+    try { r = await apiPost('/api/aspoststate', { id, allDead: true }); } catch (e) { return; }
+    const st = makerState && makerState.cards[id];
+    if (st && st.isConnected && !st.dataset.dl) markAsNone(st, r.remainSec || 0);
   }
 }
 // 扫描单个帖子：抓网盘链接 → 内联展示 → 检测；存在有效网盘则返回 true 并可直接下载
@@ -271,28 +291,39 @@ async function scanPost(id, post, gen) {
   try { d = await api('/api/posturls?url=' + enc(post.url)); } catch (e) { post.scanning = false; return false; }
   if (gen !== workGen) { post.scanning = false; return false; }
   post.hostsEl.innerHTML = '';
+  post.statusEl.title = '';
   if (d.error || !d.hosts || !d.hosts.length) {
     post.statusEl.textContent = '无下载链接'; post.statusEl.style.color = 'var(--muted)';
+    if (!d.error) post.dead = 'nolink';   // 服务端取帖时已记下
     post.scanned = true; post.scanning = false; return false;
   }
+  post.dead = '';
   post.statusEl.textContent = '检测中…';
   const checks = d.hosts.map(h => {
     const c = el('div', 'host');
     c.appendChild(el('div')).append(el('div', 'hn', h.host), el('div', 'hc', `${h.count} 个文件`));
     const st = el('div', 'hs'); st.innerHTML = '<span class="spin"></span> 检测中…'; c.appendChild(st);
     post.hostsEl.appendChild(c);
+    // 每组回检测结论：valid / invalid / partial；检测出错回 'error'（不下结论）
     return apiPost('/api/checkhost', { urls: h.urls }).then(res => {
-      if (gen !== workGen) return false;
-      if (res.status === 'valid') { st.textContent = '点击下载'; st.style.color = '#4ade80'; c.classList.add('ok'); c.onclick = (ev) => { ev.stopPropagation(); enqueue(id, h.urls, c, st); }; return true; }
-      if (res.status === 'invalid') { st.textContent = '失效'; st.style.color = '#f87171'; return false; }
-      st.textContent = `部分有效 ${res.valid}/${res.total}`; st.style.color = '#facc15'; return false;
-    }).catch(() => { st.textContent = '检测失败'; st.style.color = '#f87171'; return false; });
+      if (gen !== workGen) return 'error';
+      if (res.status === 'valid') { st.textContent = '点击下载'; st.style.color = '#4ade80'; c.classList.add('ok'); c.onclick = (ev) => { ev.stopPropagation(); enqueue(id, h.urls, c, st); }; return 'valid'; }
+      if (res.status === 'invalid') { st.textContent = '失效'; st.style.color = '#f87171'; return 'invalid'; }
+      st.textContent = `部分有效 ${res.valid}/${res.total}`; st.style.color = '#facc15'; return 'partial';
+    }).catch(() => { st.textContent = '检测失败'; st.style.color = '#f87171'; return 'error'; });
   });
   const results = await Promise.all(checks);
   if (gen !== workGen) { post.scanning = false; return false; }
-  const anyValid = results.some(Boolean);
-  post.statusEl.textContent = anyValid ? '有有效下载' : '无有效下载';
-  post.statusEl.style.color = anyValid ? '#4ade80' : '#facc15';
+  const anyValid = results.includes('valid');
+  // 记下整帖结论：全部失效 → 标记死帖（下次计帖子数、自动扫描都跳过它）；有有效链接 → 撤销标记
+  if (results.every(x => x === 'invalid')) {
+    post.dead = 'invalid';
+    apiPost('/api/aspoststate', { url: post.url, dead: true }).catch(() => {});
+  } else if (results.some(x => x === 'valid' || x === 'partial')) {
+    apiPost('/api/aspoststate', { url: post.url, dead: false }).catch(() => {});
+  }
+  post.statusEl.textContent = anyValid ? '有有效下载' : post.dead ? '链接已失效' : '无有效下载';
+  post.statusEl.style.color = anyValid ? '#4ade80' : post.dead ? '#f87171' : '#facc15';
   post.scanned = true; post.scanning = false;
   return anyValid;
 }
@@ -556,6 +587,12 @@ function addAsCd(badge, remainSec) {
   if (!asCdTimer) asCdTimer = setInterval(tickAsCd, 1000);
   tickAsCd();
 }
+// 卡片角标置为 AS·无：卡片置灰，有缓存剩余时间则显示 7 天倒计时
+function markAsNone(st, remainSec) {
+  st.style.background = 'rgba(0,0,0,.62)';
+  const card = st.closest('.card'); if (card) card.classList.add('dim');
+  if (remainSec > 0) addAsCd(st, remainSec); else st.textContent = 'AS · 无';
+}
 // 对未在库作品按 3 秒间隔逐个扫描 AS 论坛，把结果写回卡片角标
 async function runMakerScans() {
   const s = makerState;
@@ -582,11 +619,7 @@ async function runMakerScans() {
         }
       }
     }
-    else if (d.count === 0) {
-      st.style.background = 'rgba(0,0,0,.62)';
-      const card = st.closest('.card'); if (card) card.classList.add('dim');   // AS·无 → 卡片置灰
-      if (d.remainSec > 0) addAsCd(st, d.remainSec); else st.textContent = 'AS · 无';   // 显示 7 天倒计时
-    }
+    else if (d.count === 0) markAsNone(st, d.remainSec);
     else { st.textContent = 'AS · 失败'; st.style.background = 'rgba(180,60,60,.88)'; }
     // 仅在实际请求了 AS（非 7 天内缓存命中）且还有待扫描项时才限速等待
     if (!d.cached && s.scanQueue.length) await new Promise(r => setTimeout(r, 3000));

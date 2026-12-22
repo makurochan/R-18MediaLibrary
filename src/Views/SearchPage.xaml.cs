@@ -31,6 +31,8 @@ public class SearchResultItem : INotifyPropertyChanged
     // 自动扫描进度标记（非绑定，仅供逻辑判断，避免重复扫描）
     public bool Scanning;
     public bool Scanned;
+    /// <summary>已确认下不了的帖子（<see cref="AsDeadPosts"/> 的 reason，空 = 不是）：自动扫描跳过，点击仍可重扫。</summary>
+    public string Dead = "";
 
     /// <summary>本帖子抓取到的网盘卡片（按域名分组）。</summary>
     public ObservableCollection<HostCardItem> Hosts { get; } = [];
@@ -401,6 +403,8 @@ public partial class SearchPage : UserControl
             EhentaiBackButton.Visibility =
                 available && _source == SourceEhentai ? Visibility.Visible : Visibility.Collapsed;
         };
+        // 详情页的「下载 / 打开」也在本页的搜索栏上，文案/可用性随画廊状态变
+        EhentaiView.DetailDownloadChanged += SyncEhentaiDetailButtons;
 
         // pixiv 结果区的计数与「下载 / 返回」按钮同样由本页的搜索栏统一呈现
         // 详情页点作者 / 标签：填进搜索框并查询（对齐 Web pxGotoQuery）
@@ -528,6 +532,8 @@ public partial class SearchPage : UserControl
         FanboxBackButton.Visibility = Visibility.Collapsed;
         FanboxDownloadButton.Visibility = Visibility.Collapsed;
         EhentaiBackButton.Visibility = Visibility.Collapsed;
+        EhentaiDownloadButton.Visibility = Visibility.Collapsed;
+        EhentaiOpenButton.Visibility = Visibility.Collapsed;
         PixivBackButton.Visibility = Visibility.Collapsed;
         PixivDownloadButton.Visibility = Visibility.Collapsed;
         CountText.Visibility = Visibility.Collapsed;
@@ -560,6 +566,7 @@ public partial class SearchPage : UserControl
             CountText.Visibility = CountText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             EhentaiBackButton.Content = EhentaiView.BackLabel;
             EhentaiBackButton.Visibility = EhentaiView.CanGoBack ? Visibility.Visible : Visibility.Collapsed;
+            SyncEhentaiDetailButtons();
             return;
         }
 
@@ -591,6 +598,19 @@ public partial class SearchPage : UserControl
                 ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>把 E-Hentai 详情页的「下载 / 打开」同步到搜索栏（只在详情层、画廊信息取到后出现）。</summary>
+    private void SyncEhentaiDetailButtons()
+    {
+        var show = _source == SourceEhentai && EhentaiView.CanDownloadDetail;
+        EhentaiDownloadButton.Content = EhentaiView.DetailDownloadLabel;
+        EhentaiDownloadButton.IsEnabled = EhentaiView.DetailDownloadEnabled;
+        // Web：可下载时是主按钮，已下载/下载中是普通的禁用按钮
+        EhentaiDownloadButton.Style = TryFindResource(
+            EhentaiView.DetailDownloadEnabled ? "AccentButton" : typeof(Button)) as Style;
+        EhentaiDownloadButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        EhentaiOpenButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     /// <summary>各来源的输入框占位提示（对齐 Web 的 SEARCH_SOURCES.placeholder）。</summary>
     private string SourceHint(string source) => source switch
     {
@@ -609,6 +629,9 @@ public partial class SearchPage : UserControl
         FanboxBackButton.Content = FanboxView.BackLabel;
         FanboxDownloadButton.Content = FanboxView.DetailDownloadLabel;
         EhentaiBackButton.Content = EhentaiView.BackLabel;
+        EhentaiDownloadButton.Content = EhentaiView.DetailDownloadLabel;
+        EhentaiOpenButton.Content = I18n.Tr("打开");
+        EhentaiOpenButton.ToolTip = I18n.Tr("在站点打开");
         PixivBackButton.Content = PixivView.BackLabel;
         PixivDownloadButton.Content = PixivView.DetailDownloadLabel;
         BackButton.Content = _catalogUrl != null ? I18n.Tr("返回作品列表") : I18n.Tr("返回社团作品");
@@ -687,6 +710,12 @@ public partial class SearchPage : UserControl
 
     /// <summary>搜索栏返回按钮：E-Hentai 的详情回画廊网格。</summary>
     private void EhentaiBack_Click(object sender, RoutedEventArgs e) => EhentaiView.GoBack();
+
+    /// <summary>搜索栏「下载」：入队 E-Hentai 详情页当前这一本。</summary>
+    private void EhentaiDownload_Click(object sender, RoutedEventArgs e) => EhentaiView.DownloadDetail();
+
+    /// <summary>搜索栏「打开」：在系统浏览器里打开当前画廊（桌面固有能力，Web 端是普通超链接）。</summary>
+    private void EhentaiOpen_Click(object sender, RoutedEventArgs e) => EhentaiView.OpenDetailInBrowser();
 
     private void BackButton_Click(object sender, RoutedEventArgs e)
     {
@@ -922,8 +951,18 @@ public partial class SearchPage : UserControl
             return;
         }
 
+        // 已确认下不了的帖子照样列出（Web /api/search 的 dead），全是这种帖子即记成「AS · 无」
+        var dead = await Task.Run(() =>
+        {
+            var marks = AsDeadPosts.Lookup(results.Select(r => r.Url));
+            AsScanCache.Store(workId, results.Count(r => !marks.ContainsKey(r.Url)));
+            return marks;
+        });
+        if (generation != _searchGeneration)
+            return;
         foreach (var res in results)
-            _results.Add(new SearchResultItem
+        {
+            var item = new SearchResultItem
             {
                 Title = res.Title,
                 Minor = res.Minor,
@@ -932,26 +971,48 @@ public partial class SearchPage : UserControl
                 ThumbUrl = res.Thumb,
                 ScanText = I18n.Tr("待扫描"),
                 ScanBrush = (Brush)FindResource("CaptionBrush"),
-            });
+                Dead = dead.GetValueOrDefault(res.Url, ""),
+            };
+            if (item.Dead.Length > 0)
+                ShowDeadStatus(item);
+            _results.Add(item);
+        }
         ShowResultsPage();
         _ = LoadThumbnailsAsync(generation);
-        _ = AutoScanPostsAsync(generation, checkToken);   // 自动逐帖抓链接 + 检测，命中有效下载即止
+        _ = AutoScanPostsAsync(workId, generation, checkToken);   // 自动逐帖抓链接 + 检测，命中有效下载即止
     }
 
-    /// <summary>自动从上到下扫描帖子：抓取网盘链接并检测，命中一个含有效下载的帖子即停止。</summary>
-    private async Task AutoScanPostsAsync(int generation, CancellationToken ct)
+    /// <summary>死帖的状态文字（Web：无下载链接 / 链接已失效）。</summary>
+    private void ShowDeadStatus(SearchResultItem post)
     {
-        foreach (var post in _results.ToList())
+        var invalid = post.Dead == AsDeadPosts.Invalid;
+        post.ScanText = invalid ? I18n.Tr("链接已失效") : I18n.Tr("无下载链接");
+        post.ScanBrush = (Brush)FindResource(invalid ? "RedBrush" : "CaptionBrush");
+    }
+
+    /// <summary>自动从上到下扫描帖子：抓取网盘链接并检测，命中一个含有效下载的帖子即停止；已确认下不了的帖子跳过。</summary>
+    private async Task AutoScanPostsAsync(string workId, int generation, CancellationToken ct)
+    {
+        var posts = _results.ToList();
+        foreach (var post in posts)
         {
             if (ChecksStopped(generation))
                 return;
-            if (post.Scanned || post.Scanning)
+            if (post.Scanned || post.Scanning || post.Dead.Length > 0)
                 continue;
             var hasValid = await ScanPostAsync(post, generation, ct);
             if (ChecksStopped(generation))
                 return;
             if (hasValid)
                 return;   // 已找到含有效下载网盘的帖子，停止继续测试后续帖子
+        }
+        // 帖子全是死帖：作品记成「AS · 无」，社团网格里的卡片角标随之更新
+        if (posts.Count > 0 && posts.All(p => p.Dead.Length > 0))
+        {
+            await Task.Run(() => AsScanCache.Store(workId, 0));
+            var makerItem = _makerWorks.FirstOrDefault(m => m.WorkId == workId);
+            if (makerItem is { DownActive: false, InLib: false })
+                MarkAsEmpty(makerItem);
         }
     }
 
@@ -964,28 +1025,32 @@ public partial class SearchPage : UserControl
         post.ScanText = I18n.Tr("扫描中…");
         post.ScanBrush = (Brush)FindResource("CaptionBrush");
 
-        List<string> urls;
+        // 取帖失败回 null（不算没链接）；真没链接时 TryGetWorkDownUrlsAsync 已把帖子记成死帖
+        List<string>? urls;
         try
         {
-            (urls, _) = await AnimeSharing.GetWorkDownUrlsAsync(post.Url);
+            urls = (await AnimeSharing.TryGetWorkDownUrlsAsync(post.Url))?.Urls;
         }
         catch (Exception)
         {
-            urls = [];
+            urls = null;
         }
         if (ChecksStopped(generation))
         {
             post.Scanning = false;
             return false;
         }
-        if (urls.Count == 0)
+        if (urls is not { Count: > 0 })
         {
+            if (urls != null)
+                post.Dead = AsDeadPosts.NoLink;
             post.ScanText = I18n.Tr("无下载链接");
             post.ScanBrush = (Brush)FindResource("CaptionBrush");
             post.Scanning = false;
             post.Scanned = true;
             return false;
         }
+        post.Dead = "";
 
         // 按域名分组，保持链接出现顺序
         var groups = new Dictionary<string, List<string>>();
@@ -1022,6 +1087,7 @@ public partial class SearchPage : UserControl
         post.ScanBrush = (Brush)FindResource("CaptionBrush");
 
         var anyValid = false;
+        var checks = new Dictionary<string, bool>();
         foreach (var card in cards)
         {
             if (ChecksStopped(generation))
@@ -1032,7 +1098,7 @@ public partial class SearchPage : UserControl
                 post.Scanning = false;
                 return false;
             }
-            await CheckHostAsync(card, generation, ct);
+            await CheckHostAsync(card, generation, ct, checks);
             if (ChecksStopped(generation))
             {
                 if (_checksPaused)
@@ -1044,8 +1110,17 @@ public partial class SearchPage : UserControl
             if (card.Status is true)
                 anyValid = true;
         }
-        post.ScanText = anyValid ? I18n.Tr("有有效下载") : I18n.Tr("无有效下载");
-        post.ScanBrush = (Brush)FindResource(anyValid ? "GreenBrush" : "YellowBrush");
+        // 记下整帖结论：链接全部检测失效 → 死帖（下次计帖子数、自动扫描都跳过它）；有有效链接 → 撤销
+        AsDeadPosts.NoteChecks(post.Url, urls, checks);
+        if (urls.All(u => checks.TryGetValue(u, out var ok) && !ok))
+            post.Dead = AsDeadPosts.Invalid;
+        if (post.Dead.Length > 0)
+            ShowDeadStatus(post);
+        else
+        {
+            post.ScanText = anyValid ? I18n.Tr("有有效下载") : I18n.Tr("无有效下载");
+            post.ScanBrush = (Brush)FindResource(anyValid ? "GreenBrush" : "YellowBrush");
+        }
         post.Scanning = false;
         post.Scanned = true;
         return anyValid;
@@ -1329,8 +1404,10 @@ public partial class SearchPage : UserControl
                 int count;
                 try
                 {
-                    // 请求失败记 -1（失败），不能当成 0（会进 7 天无结果缓存）
-                    count = (await AnimeSharing.TrySearchWorkAsync(item.WorkId))?.Count ?? -1;
+                    // 请求失败记 -1（失败），不能当成 0（会进 7 天无结果缓存）。
+                    // 只数还能下的帖子：已确认没链接 / 链接全失效的帖子不算（全是这种即「AS · 无」）
+                    var found = await AnimeSharing.TrySearchWorkAsync(item.WorkId);
+                    count = found == null ? -1 : await Task.Run(() => AsDeadPosts.Usable(found).Count);
                 }
                 catch (Exception)
                 {
@@ -1578,6 +1655,7 @@ public partial class SearchPage : UserControl
             item.AsStatusBrush = (Brush)FindResource("RedBrush");
             return;
         }
+        posts = AsDeadPosts.Usable(posts);   // 已确认没链接 / 链接全失效的帖子不再抓、不再测
         AsScanCache.Store(workId, posts.Count);
         if (generation != _makerGeneration)
             return;
@@ -1601,6 +1679,7 @@ public partial class SearchPage : UserControl
                 return;
             if (urls.Count == 0)
                 continue;
+            var checks = new Dictionary<string, bool>();
 
             // 按域名分组（保持出现顺序），逐组检测：某组全部有效即加入下载
             var groups = new Dictionary<string, List<string>>();
@@ -1624,8 +1703,8 @@ public partial class SearchPage : UserControl
                 foreach (var u in hostUrls)
                 {
                     bool ok;
-                    try { ok = await LinkChecker.CheckUrlAsync(u, client); }
-                    catch (Exception) { ok = false; }
+                    try { ok = checks[u] = await LinkChecker.CheckUrlAsync(u, client); }
+                    catch (Exception) { ok = false; }   // 检测出错不记进 checks：不据此判死帖
                     if (generation != _makerGeneration)
                         return;
                     if (!ok)
@@ -1641,6 +1720,8 @@ public partial class SearchPage : UserControl
                     return;
                 }
             }
+            // 每组测到第一条失效即止，故只有各组都是单个文件时才测全了整帖；测全且全失效才记死帖
+            AsDeadPosts.NoteChecks(post.Url, urls, checks);
         }
         // 各帖各网盘组均无全部有效 → 无有效下载
         item.AsStatusText = I18n.Tr("无有效下载");
@@ -1887,7 +1968,8 @@ public partial class SearchPage : UserControl
     /// 逐条更新 card.Links 中对应链接的状态，让用户在检测过程中就能明确看到具体是哪一条链接失效；
     /// 用户点击下载后 ct 会被取消，正在进行的网络请求随之立即中止（而非等到超时）。
     /// </summary>
-    private async Task CheckHostAsync(HostCardItem card, int generation, CancellationToken ct)
+    private async Task CheckHostAsync(HostCardItem card, int generation, CancellationToken ct,
+        Dictionary<string, bool>? checks = null)
     {
         using var client = LinkChecker.MakeClient();
         int valid = 0, checkedCount = 0;
@@ -1921,6 +2003,8 @@ public partial class SearchPage : UserControl
             checkedCount++;
             if (ok)
                 valid++;
+            if (checks != null)
+                checks[url] = ok;
             if (link != null)
             {
                 link.StatusText = ok ? I18n.Tr("有效") : I18n.Tr("失效");
@@ -2056,7 +2140,9 @@ public partial class SearchPage : UserControl
         try
         {
             using var client = LinkChecker.MakeClient();
-            asm = await PostCombiner.AssembleAsync(urls, client);
+            var checks = new Dictionary<string, bool>();
+            asm = await PostCombiner.AssembleAsync(urls, client, checks: checks);
+            AsDeadPosts.NoteChecks(post.Url, urls, checks);
         }
         catch (Exception) { asm = null; }
         if (asm == null || asm.Urls.Count == 0)

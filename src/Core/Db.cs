@@ -169,6 +169,14 @@ public static class Db
                         "time" text,
                         PRIMARY KEY ("work_id")
                     );
+                    -- AS 论坛里已确认下不了的帖子（url = threads/xxx 相对路径）：reason 为 nolink（帖子里没有网盘链接）
+                    -- 或 invalid（链接全部检测失效）。计帖子数、自动扫描时跳过，见 AsDeadPosts
+                    CREATE TABLE IF NOT EXISTS "as_dead_posts" (
+                        "url" text NOT NULL,
+                        "reason" text,
+                        "time" text,
+                        PRIMARY KEY ("url")
+                    );
                     -- 图床映射：本地图片 -> 图床上的那一份。external_key 同时是图床侧的幂等键
                     -- （同 key 重复上传直接复用旧记录），一个作品封面至多一行，故"迁移两次"在此被挡住。
                     -- src_* 是本地文件指纹（快路径：指纹一致就跳过，不读盘）；sha256 是内容指纹
@@ -320,7 +328,9 @@ public static class Db
                 "target", "target_lib", "read_flag", "favorite",
                 // 数据源区分："anime-sharing"(默认/旧数据) / "asmr" / "fanbox" / "ehentai" / "pixiv"；
                 // asmr_id 存 asmr.one 的数字作品 id，eh_token 存 E-Hentai 画廊令牌（回访画廊页两者缺一不可）
-                "source", "asmr_id", "eh_token"
+                "source", "asmr_id", "eh_token",
+                // 入库时间：作品变成「已品悦」（进媒体库）的时刻，媒体库默认按它倒序排；down_time 是入队时间
+                "lib_time"
             ];
             foreach (var col in required)
             {
@@ -330,6 +340,13 @@ public static class Db
                     cmd.CommandText = $"ALTER TABLE \"works\" ADD COLUMN \"{col}\" text";
                     cmd.ExecuteNonQuery();
                 }
+            }
+            if (!columns.Contains("lib_time"))
+            {
+                // 刚加上入库时间列：已入库的老作品没有记录，拿入队时间（同格式）顶上，排序才不至于全挤在一头
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "UPDATE \"works\" SET \"lib_time\" = \"down_time\" WHERE \"state\" = '已品悦'";
+                cmd.ExecuteNonQuery();
             }
 
             // 旧版 download_list 缺 error 列时补加（记录解析失败原因）

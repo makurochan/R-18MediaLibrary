@@ -544,7 +544,7 @@ public static class ImageHostService
     /// 按 magic bytes 判断图片扩展名。pawchive 的头像地址不带扩展名、Content-Type 又常是
     /// application/octet-stream，只能看内容——实测同一站点 JPEG 与 WebP 都有。
     /// </summary>
-    private static string SniffImageExtension(byte[] b) => b switch
+    internal static string SniffImageExtension(byte[] b) => b switch
     {
         [0xFF, 0xD8, ..] => ".jpg",
         [0x89, 0x50, 0x4E, 0x47, ..] => ".png",

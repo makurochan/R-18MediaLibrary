@@ -522,6 +522,7 @@ public static class DlsiteWatchService
             Logger.Warning($"DLsite 社团监控 {id} 搜索 AS 论坛失败，下一轮再试");
             return (Outcome.Error, true);
         }
+        posts = AsDeadPosts.Usable(posts);   // 已确认没链接 / 链接全失效的帖子不算资源
         AsScanCache.Store(id, posts.Count);
         if (posts.Count == 0)
             return (Outcome.NoSource, true);

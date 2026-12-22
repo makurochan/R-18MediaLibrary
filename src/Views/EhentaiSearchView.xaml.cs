@@ -16,25 +16,29 @@ using R18MediaLibrary.Services;
 
 namespace R18MediaLibrary.Views;
 
-/// <summary>画廊详情预览条里的一张缩略图 + 落到临时目录的本地副本（供看图窗口翻页）。</summary>
+/// <summary>画廊详情网格里的一页：该页真图（站点显示图）+ 落到临时目录的本地副本（供看图窗口翻页）。</summary>
 public class EhImageItem : ObservableBase
 {
     public int Index { get; init; }
     public string Name { get; init; } = "";
-    /// <summary>逐张缩略图地址（大缩略图版式才有）。</summary>
-    public string ThumbUrl { get; init; } = "";
-    /// <summary>雪碧图地址：20 张拼一张，本格 = 从 (SpriteX, 0) 起 W×H 的那一块。</summary>
-    public string SpriteUrl { get; init; } = "";
-    public int SpriteX { get; init; }
+    /// <summary>图片页地址（/s/&lt;key&gt;/&lt;gid&gt;-&lt;n&gt;），真图直链要从它现解析。</summary>
+    public string PageUrl { get; init; } = "";
     /// <summary>格子尺寸（Web .ehthumb 的 width/height，按站点给的单格尺寸）。</summary>
-    public double W { get; init; } = 100;
-    public double H { get; init; } = 140;
+    public double W { get; init; } = 200;
+    public double H { get; init; } = 283;
     public string IndexText => Index.ToString();
-    /// <summary>缩略图在临时目录里的本地副本路径，空表示还没下下来（看图窗口按路径翻页）。</summary>
+    /// <summary>该页图片在临时目录里的本地副本路径，空表示还没下下来（看图窗口按路径翻页）。</summary>
     public string LocalPath { get; set; } = "";
+
+    /// <summary>加载状态：idle / loading / done / failed（Web ehLoadPage 的 c.state）。</summary>
+    public string State { get; set; } = "idle";
 
     private ImageSource? _thumb;
     public ImageSource? Thumb { get => _thumb; set => Set(ref _thumb, value); }
+
+    /// <summary>格子中央的状态字：加载中「…」、失败「✕」（Web .ehthumb.loading / .failed）。</summary>
+    private string _mark = "";
+    public string Mark { get => _mark; set => Set(ref _mark, value); }
 }
 
 /// <summary>E-Hentai 搜索结果里的一张画廊卡。</summary>
@@ -132,9 +136,13 @@ public partial class EhentaiSearchView : UserControl
     private int _detailPage;
     private bool _detailHasMore;
     private bool _detailLoadingMore;
-    private readonly Dictionary<string, BitmapSource> _spriteCache = [];
+    // 逐张取真图（Web ehPumpPages）：同时最多 EhPageParallel 张，额度用尽即停
+    private const int EhPageParallel = 2;
+    private int _detailActive;
+    private bool _detailHalted;
     private EhGallery? _detailGallery;
     private string _detailState = "";
+    private bool _detailReady;  // 本本画廊信息已取到并渲染（之前不亮搜索栏上的下载 / 打开）
     private int _detailGen;     // 详情请求代际：与 _generation 分开，看详情不该作废网格的分页
 
     /// <summary>缩略图的本地临时副本目录：看图窗口按路径翻页，故要先落盘。</summary>
@@ -152,6 +160,45 @@ public partial class EhentaiSearchView : UserControl
 
     /// <summary>返回按钮文案（本来源只有详情一层可返回）。</summary>
     public string BackLabel => I18n.Tr("返回搜索结果");   // Web ehBack：无箭头
+
+    /// <summary>详情页「下载 / 打开」的显隐、文案或可用性变了（宿主据此刷新搜索栏上那两颗按钮）。</summary>
+    public event Action? DetailDownloadChanged;
+
+    /// <summary>搜索栏上的「下载 / 打开」是否该显示：只在详情层、画廊信息取到之后。</summary>
+    public bool CanDownloadDetail => _level == "detail" && _detailGallery != null && _detailReady;
+
+    /// <summary>「下载」按钮文案：已入库/下载中时显示状态（Web ehUpdateToolbarBtns）。</summary>
+    public string DetailDownloadLabel => _detailState switch
+    {
+        "已品悦" => I18n.Tr("已下载"),
+        "下载中" or "已下载" => I18n.Tr(_detailState),
+        _ => I18n.Tr("下载"),
+    };
+
+    /// <summary>「下载」是否可点：已入库/下载中的不能再下。</summary>
+    public bool DetailDownloadEnabled => _detailState is not ("已品悦" or "下载中" or "已下载");
+
+    /// <summary>宿主搜索栏的「下载」：只入队当前详情这一本。</summary>
+    public void DownloadDetail()
+    {
+        if (_detailGallery is { } g && DetailDownloadEnabled)
+            _ = EnqueueAsync([$"{g.Gid}:{g.Token}"]);
+    }
+
+    /// <summary>宿主搜索栏的「打开」：交给系统默认浏览器（桌面固有能力，Web 端是普通超链接）。</summary>
+    public void OpenDetailInBrowser()
+    {
+        if (_detailGallery is null)
+            return;
+        try
+        {
+            Process.Start(new ProcessStartInfo(_detailGallery.PageUrl) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Logger.Error(ex, "打开画廊页");
+        }
+    }
 
     /// <summary>宿主的返回按钮：从详情回到画廊网格。</summary>
     public void GoBack()
@@ -176,7 +223,6 @@ public partial class EhentaiSearchView : UserControl
         SelectAllButton.Content = I18n.Tr("全选");
         SelectNoneButton.Content = I18n.Tr("清空");
         DownloadSelectedButton.Content = I18n.Tr("下载选中");
-        DetailOpenSiteButton.Content = I18n.Tr("在站点打开");
         LoadingText.Text = I18n.Tr("正在查询…");
         UpdateSelectInfo();
     }
@@ -200,9 +246,8 @@ public partial class EhentaiSearchView : UserControl
         SelectBar.Visibility = level == "results" ? Visibility.Visible : Visibility.Collapsed;
         CardList.Visibility = level == "results" ? Visibility.Visible : Visibility.Collapsed;
         DetailPane.Visibility = level == "detail" ? Visibility.Visible : Visibility.Collapsed;
-        // 操作条在滚动区之外（第 0 行），随详情面板同步显隐
-        DetailBar.Visibility = DetailPane.Visibility;
         BackAvailabilityChanged?.Invoke(CanGoBack);
+        DetailDownloadChanged?.Invoke();
     }
 
     // ---------- 搜索 ----------
@@ -349,26 +394,31 @@ public partial class EhentaiSearchView : UserControl
 
     /// <summary>
     /// 点画廊卡进入（对齐 Web ehOpenGallery / ehRenderGallery）：上半封面 + 字段，
-    /// 下半「全部图片（N 页）」整本缩略图网格，下拉到底再翻下一列表页。
+    /// 下半「全部图片（N 页）」整本图片网格，下拉到底再翻下一列表页。
     ///
-    /// 这里只给缩略图：站点每张图的直链都要单独进它的图片页才拿得到，
-    /// 为看一眼详情解析几百页既慢又白耗看图额度——要原图就走下载。
+    /// 网格每格是该页真图（站点显示图，不取原图），按页码顺序、只取视口附近的格子逐张加载：
+    /// 站点的缩略图是 20 张一拼的雪碧图，整张下完才裁得出任何一格，一批只能同时冒出来。
+    /// 真图消耗看图额度，所以滚到哪取到哪、额度用尽即停。
     /// </summary>
     private async Task OpenGalleryAsync(EhCardItem card)
     {
         var generation = ++_detailGen;
         _detailState = card.State;
         _detailGallery = _galleries.FirstOrDefault(g => g.Gid == card.Gid);
+        _detailReady = false;
         ShowLevel("detail");
-        SetStatus(card.Title);
+        // 标题已写在详情页里，计数行不再重复（Web ehOpenGallery 同）
+        SetStatus("");
 
         // 先清空上一本的内容，免得新旧混显
         DetailTitle.Text = card.Title;
         DetailMainImage.Source = null;
         _detailImages.Clear();
-        _spriteCache.Clear();
+        _detailActive = 0;
+        _detailHalted = false;
         DetailFields.Children.Clear();
         DetailPagesHeader.Visibility = Visibility.Collapsed;
+        DetailNotice.Visibility = Visibility.Collapsed;
         DetailMore.Text = "";
         DetailNoImage.Visibility = Visibility.Collapsed;
         DetailPane.ScrollToTop();
@@ -393,6 +443,8 @@ public partial class EhentaiSearchView : UserControl
         }
         _detailGallery = gallery;
         RenderDetail(gallery);
+        _detailReady = true;
+        DetailDownloadChanged?.Invoke();
         _ = LoadCoverAsync(card.ThumbUrl.Length > 0 ? card.ThumbUrl : gallery.Thumb, generation);
 
         if (first is null)
@@ -401,21 +453,15 @@ public partial class EhentaiSearchView : UserControl
             return;
         }
         _detailHasMore = first.Count >= EhentaiApi.ListingPageSize;
-        _ = AppendPagesAsync(first, generation);
+        AppendPages(first, generation);
     }
 
     /// <summary>渲染详情：标题 + 字段 + 「全部图片」小标题（网格随后分批填充）。</summary>
     private void RenderDetail(EhGallery gallery)
     {
         var done = _detailState == "已品悦";
-        var busy = _detailState is "下载中" or "已下载";
 
         DetailTitle.Text = gallery.DisplayTitle;
-        DetailDownloadButton.Content = done ? I18n.Tr("已下载")
-            : busy ? _detailState : I18n.Tr("下载本篇");
-        DetailDownloadButton.IsEnabled = !done && !busy;
-        // Web：可下载时是主按钮，已下载/下载中是普通的禁用按钮
-        DetailDownloadButton.Style = TryFindResource(!done && !busy ? "AccentButton" : typeof(Button)) as Style;
 
         if (gallery.Title.Length > 0 && gallery.Title != gallery.DisplayTitle)
             AddDetailField(I18n.Tr("原名"), gallery.Title);
@@ -487,9 +533,13 @@ public partial class EhentaiSearchView : UserControl
         }
     }
 
-    /// <summary>详情页滚到离底部 400 以内时取下一列表页（Web ehSetupDetailPaging 的 rootMargin 400）。</summary>
+    /// <summary>
+    /// 滚动时补取视口附近的图；滚到离底部 400 以内时取下一列表页（Web ehSetupDetailPaging 的 rootMargin 400）。
+    /// </summary>
     private void DetailPane_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
+        if (_level == "detail")
+            PumpDetailPages(_detailGen);
         if (_level != "detail" || !_detailHasMore || _detailLoadingMore || _detailRef is not { } gref)
             return;
         if (DetailPane.VerticalOffset + DetailPane.ViewportHeight < DetailPane.ExtentHeight - 400)
@@ -514,96 +564,138 @@ public partial class EhentaiSearchView : UserControl
         _detailPage++;
         _detailHasMore = pages.Count >= EhentaiApi.ListingPageSize;
         DetailMore.Text = "";
-        await AppendPagesAsync(pages, generation);
+        AppendPages(pages, generation);
         _detailLoadingMore = false;
     }
 
-    /// <summary>把一列表页（≤20 张）加进网格，再逐张取缩略图（雪碧图同页共用一张，只取一次）。</summary>
-    private async Task AppendPagesAsync(IReadOnlyList<EhImagePage> pages, int generation)
+    /// <summary>把一列表页（≤20 张）加进网格；图由 <see cref="PumpDetailPages"/> 按页码、按可见性逐张取。</summary>
+    private void AppendPages(IReadOnlyList<EhImagePage> pages, int generation)
     {
-        var batch = pages.Where(x => x.HasThumb).Select(p => new EhImageItem
-        {
-            Index = p.Index,
-            Name = p.FileName,
-            ThumbUrl = p.Thumb,
-            SpriteUrl = p.SpriteUrl,
-            SpriteX = p.SpriteX,
-            W = p.TileW > 0 ? p.TileW : 100,
-            H = p.TileH > 0 ? p.TileH : 140,
-        }).ToList();
-        foreach (var item in batch)
-            _detailImages.Add(item);
+        foreach (var p in pages.Where(x => x.HasThumb))
+            _detailImages.Add(new EhImageItem
+            {
+                Index = p.Index,
+                Name = p.FileName,
+                PageUrl = p.Url,
+                W = p.TileW > 0 ? p.TileW : 200,
+                H = p.TileH > 0 ? p.TileH : 283,
+            });
         if (_detailImages.Count == 0 && !_detailHasMore)
             DetailMore.Text = I18n.Tr("取不到预览图");
+        // 格子要等一轮布局才生成，布局完再按可见性开取
+        Dispatcher.BeginInvoke(new Action(() => PumpDetailPages(generation)),
+            System.Windows.Threading.DispatcherPriority.Loaded);
+    }
 
-        var dir = _detailGallery is null ? "" : Path.Combine(PreviewCacheDir, _detailGallery.Gid.ToString());
-        if (dir.Length > 0)
+    /// <summary>
+    /// 取下一张：视口上下各一屏内、还没取过的格子里页码最小的那张（Web ehPumpPages + rootMargin 600），
+    /// 同时最多 <see cref="EhPageParallel"/> 张。滚动、每张取完、新一列表页加进来时各调一次。
+    /// </summary>
+    private void PumpDetailPages(int generation)
+    {
+        if (generation != _detailGen || _level != "detail" || _detailHalted)
+            return;
+        var viewport = DetailPane.ViewportHeight;
+        if (viewport <= 0)
+            return;
+        for (var i = 0; i < _detailImages.Count && _detailActive < EhPageParallel; i++)
         {
-            try { Directory.CreateDirectory(dir); }
-            catch (IOException) { dir = ""; }
-            catch (UnauthorizedAccessException) { dir = ""; }
-        }
-
-        using var client = Http.CreateClient(TimeSpan.FromSeconds(20));
-        foreach (var item in batch)
-        {
-            if (generation != _detailGen)
-                return;
+            var item = _detailImages[i];
+            if (item.State != "idle")
+                continue;
+            if (DetailPages.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement cell)
+                continue;
+            double y;
             try
             {
-                BitmapSource image;
-                if (item.ThumbUrl.Length > 0)
-                {
-                    image = Decode(await EhentaiApi.GetImageBytesAsync(client, item.ThumbUrl));
-                }
-                else
-                {
-                    if (!_spriteCache.TryGetValue(item.SpriteUrl, out var sprite))
-                    {
-                        sprite = Decode(await EhentaiApi.GetImageBytesAsync(client, item.SpriteUrl));
-                        _spriteCache[item.SpriteUrl] = sprite;
-                    }
-                    // 按格裁出这一张（坐标是像素，越界时收窄到雪碧图范围内）
-                    var x = Math.Clamp(item.SpriteX, 0, Math.Max(0, sprite.PixelWidth - 1));
-                    var w = Math.Clamp((int)item.W, 1, sprite.PixelWidth - x);
-                    var h = Math.Clamp((int)item.H, 1, sprite.PixelHeight);
-                    var crop = new CroppedBitmap(sprite, new Int32Rect(x, 0, w, h));
-                    crop.Freeze();
-                    image = crop;
-                }
-                if (generation != _detailGen)
-                    return;
-                item.Thumb = image;
-                if (dir.Length > 0)
-                {
-                    // 本地副本按页码命名，看图窗口据此按顺序翻页
-                    var local = Path.Combine(dir, item.Index.ToString("D4") + ".jpg");
-                    try
-                    {
-                        var enc = new JpegBitmapEncoder { QualityLevel = 92 };
-                        enc.Frames.Add(BitmapFrame.Create(image));
-                        await using (var fs = File.Create(local))
-                            enc.Save(fs);
-                        item.LocalPath = local;
-                    }
-                    catch (IOException) { }
-                }
+                y = cell.TransformToAncestor(DetailPane).Transform(default).Y;
             }
-            catch (Exception e) when (e is HttpRequestException or TaskCanceledException
-                                          or NotSupportedException or ArgumentException)
+            catch (InvalidOperationException)
             {
-                // 单张失败不影响其它
+                continue;   // 这一格还没排完版，等下一次滚动/布局再说
+            }
+            if (y > viewport * 2 || y + cell.ActualHeight < -viewport)
+                continue;
+            _detailActive++;
+            _ = LoadDetailPageAsync(item, generation);
+        }
+    }
+
+    private async Task LoadDetailPageAsync(EhImageItem item, int generation)
+    {
+        item.State = "loading";
+        item.Mark = "…";
+        try
+        {
+            // 网格只要站点显示图，不按设置取原图：格子才两三百像素宽，原图更耗额度
+            var link = await EhentaiApi.ResolveImageAsync(item.PageUrl, original: false);
+            if (generation != _detailGen)
+                return;
+            if (!link.Ok)
+            {
+                if (link.Throttled)
+                {
+                    item.State = "idle";
+                    item.Mark = "";
+                    _detailHalted = true;
+                    DetailNotice.Text = I18n.Tr("E-Hentai 看图额度已用尽，已暂停加载图片（额度恢复后重新打开本篇即可）");
+                    DetailNotice.Visibility = Visibility.Visible;
+                    return;
+                }
+                throw new HttpRequestException(link.Error);
+            }
+            var bytes = await EhentaiApi.GetImageBytesAsync(Http.Shared(TimeSpan.FromSeconds(60)), link.Url);
+            if (generation != _detailGen)
+                return;
+            // 格子里按两倍格宽解码就够清楚，整张留给看图窗口（读本地副本）
+            item.Thumb = Decode(bytes, (int)(item.W * 2));
+            item.State = "done";
+            item.Mark = "";
+            await SaveLocalCopyAsync(item, bytes);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // 单张失败不影响其它（取不到 / 解不开，例如没装 WebP 解码器时的 WebP 图）
+            if (generation != _detailGen)
+                return;
+            item.State = "failed";
+            item.Mark = "✕";
+        }
+        finally
+        {
+            if (generation == _detailGen)
+            {
+                _detailActive--;
+                PumpDetailPages(generation);
             }
         }
     }
 
-    private static BitmapImage Decode(byte[] bytes)
+    /// <summary>原样落一份到临时目录（扩展名按文件头定），看图窗口按页码顺序翻这些文件。</summary>
+    private async Task SaveLocalCopyAsync(EhImageItem item, byte[] bytes)
+    {
+        if (_detailGallery is null)
+            return;
+        try
+        {
+            var dir = Path.Combine(PreviewCacheDir, _detailGallery.Gid.ToString());
+            Directory.CreateDirectory(dir);
+            var local = Path.Combine(dir, item.Index.ToString("D4") + ImageHostService.SniffImageExtension(bytes));
+            await File.WriteAllBytesAsync(local, bytes);
+            item.LocalPath = local;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static BitmapImage Decode(byte[] bytes, int decodeWidth = 0)
     {
         var image = new BitmapImage();
         using (var ms = new MemoryStream(bytes))
         {
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
+            if (decodeWidth > 0)
+                image.DecodePixelWidth = decodeWidth;
             image.StreamSource = ms;
             image.EndInit();
         }
@@ -622,28 +714,6 @@ public partial class EhentaiSearchView : UserControl
         var index = Math.Max(0, loaded.IndexOf(item));
         new ImageViewerDialog(loaded.Select(x => x.LocalPath).ToList(), index)
             { Owner = Window.GetWindow(this) }.ShowDialog();
-    }
-
-    /// <summary>详情页「在站点打开」：交给系统默认浏览器（桌面固有能力，Web 端是普通超链接）。</summary>
-    private void DetailOpenSite_Click(object sender, RoutedEventArgs e)
-    {
-        if (_detailGallery is null)
-            return;
-        try
-        {
-            Process.Start(new ProcessStartInfo(_detailGallery.PageUrl) { UseShellExecute = true });
-        }
-        catch (Exception ex)
-        {
-            Logger.Error(ex, "打开画廊页");
-        }
-    }
-
-    /// <summary>详情页「下载本篇」。</summary>
-    private void DetailDownload_Click(object sender, RoutedEventArgs e)
-    {
-        if (_detailGallery is { } g)
-            _ = EnqueueAsync([$"{g.Gid}:{g.Token}"]);
     }
 
     // ---------- 选择与下载 ----------
@@ -745,12 +815,11 @@ public partial class EhentaiSearchView : UserControl
                 Thumb = _cards[i].Thumb,
             };
         }
-        // 正停在被入队画廊的详情页时，「下载本篇」同步转为禁用的状态按钮
+        // 正停在被入队画廊的详情页时，搜索栏上的「下载」同步转为禁用的状态按钮
         if (_level == "detail" && _detailGallery is { } dg && wanted.Contains($"{dg.Gid}:{dg.Token}"))
         {
             _detailState = "下载中";
-            DetailDownloadButton.Content = _detailState;
-            DetailDownloadButton.IsEnabled = false;
+            DetailDownloadChanged?.Invoke();
         }
         UpdateSelectInfo();
         InAppDialog.Info(this,

@@ -2,7 +2,7 @@
 // 与 FANBOX 一样只做搜索与下载，不含媒体库浏览：下好的画廊落在磁盘的媒体库目录里。
 // 工具栏（来源下拉 + 输入框 + 查询）由 search.js 统一提供，本模块只负责两个结果面板：
 //   ehListPane   搜索结果：画廊网格 + 卡内按钮选择 + 批量下载（下拉到底翻页）
-//   ehDetailPane 单本画廊内容：缩略图预览 + 标签字段 + 下载本篇
+//   ehDetailPane 单本画廊内容：标签字段 + 整本图片网格（按页码逐张加载）；下载 / 打开在共用工具栏上
 // 层级只有两级（搜索即出画廊，没有 FANBOX 那种「作家」中间层）。
 let ehItems = [];          // 已加载的画廊（跨分页累积）
 let ehSel = new Set();     // 选中待下载的画廊，键为 "gid:token"
@@ -31,8 +31,7 @@ function ehBuildPanes(host) {
 
 function ehResetState() {
   if (ehPaging && ehPaging.io) ehPaging.io.disconnect();
-  if (ehDetail && ehDetail.io) ehDetail.io.disconnect();
-  if (ehDetail && ehDetail.thumbIo) ehDetail.thumbIo.disconnect();
+  ehStopDetail(ehDetail);
   ehDetail = null;
   ehPaging = null;
   ehItems = []; ehSel = new Set();
@@ -42,26 +41,50 @@ function ehResetState() {
 
 function ehShowPane(level) {
   ehLevel = level;
-  // 离开详情就别再为看不见的缩略图 / 下一页发请求（同 fbShowPane）
-  if (level !== 'detail' && ehDetail) {
-    if (ehDetail.io) { ehDetail.io.disconnect(); ehDetail.io = null; }
-    if (ehDetail.thumbIo) ehDetail.thumbIo.disconnect();
-  }
+  // 离开详情就别再为看不见的图 / 下一页发请求（同 fbShowPane）
+  if (level !== 'detail') ehStopDetail(ehDetail);
   $('ehListPane').style.display = level === 'results' ? '' : 'none';
   $('ehDetailPane').style.display = level === 'detail' ? '' : 'none';
-  ehUpdateBackBtn();
+  ehUpdateToolbarBtns();
 }
 
 const ehShowListPane = () => ehShowPane('results');
 const ehShowDetailPane = () => ehShowPane('detail');
 
-// 工具栏返回按钮：只有详情层需要（搜索结果已是最外层）
-function ehUpdateBackBtn() {
+// 工具栏上属于本来源的三颗按钮（返回搜索结果 / 下载 / 打开）只在详情层出现（搜索结果已是最外层）。
+// 下载与打开要等画廊信息取到（ehDetail.g）才显示；已入库/下载中的「下载」转成禁用的状态按钮。
+function ehUpdateToolbarBtns() {
+  const detail = ehLevel === 'detail';
   const b = $('ehBackBtn');
-  if (!b) return;
-  b.textContent = '返回搜索结果';
-  b.onclick = ehGoBackToList;
-  b.style.display = ehLevel === 'detail' ? '' : 'none';
+  if (b) { b.textContent = '返回搜索结果'; b.onclick = ehGoBackToList; b.style.display = detail ? '' : 'none'; }
+  const g = detail && ehDetail ? ehDetail.g : null;
+  const o = $('ehOpenBtn');
+  if (o) {
+    o.style.display = g ? '' : 'none';
+    if (g) o.href = `https://e-hentai.org/g/${g.gid}/${g.token}/`;
+  }
+  const d = $('ehDlPostBtn');
+  if (!d) return;
+  if (!g) { d.style.display = 'none'; return; }
+  const done = g.state === '已品悦';
+  const busy = g.state === '下载中' || g.state === '已下载';
+  d.style.display = '';
+  d.textContent = done ? '已下载' : (busy ? g.state : '下载');
+  d.disabled = done || busy;
+  d.classList.toggle('primary', !(done || busy));
+}
+
+// 工具栏「下载」：只入队当前详情这一本
+async function ehDownloadDetail() {
+  const btn = $('ehDlPostBtn');
+  const g = ehDetail && ehDetail.g;
+  if (!g || !btn || btn.disabled) return;
+  const key = ehKey(g);
+  await ehDownloadOne(key, btn);
+  // 入队成功时 ehEnqueueNow 会把 ehItems 里的状态改成「下载中」，按钮跟着转成禁用态
+  const it = ehItems.find(x => ehKey(x) === key);
+  if (it && it.state) g.state = it.state;
+  ehUpdateToolbarBtns();
 }
 
 // 从详情返回：网格与已翻页数据都还在 DOM 里，恢复计数行与滚动位置即可
@@ -226,14 +249,29 @@ function ehUpdateSelInfo() {
 
 // ---------- 画廊详情 ----------
 
-// 详情页当前这本的分页状态。缩略图来自画廊列表页（匿名访问是 20 张一拼的雪碧图），
-// 取它不消耗看图额度，所以整本都能列出来——但仍按列表页分批要，下拉到哪儿才要哪一页。
-let ehDetail = null;   // { gid, token, total, p, hasMore, loading, io, urls, thumbIo }
+// 详情页当前这本的状态。图片清单来自画廊列表页（每页 20 张），下拉到哪儿才要哪一页。
+// 网格里每格显示该页的真图（站点显示图），按页码顺序逐张加载：
+// 站点给的缩略图是 20 张拼一张的雪碧图（约 400KB），整张下完才裁得出任何一格，一批 20 张只能同时冒出来。
+// 真图要消耗站点按 IP 计的看图额度，所以只取视口附近的格子、同时最多 EH_PAGE_PARALLEL 张，额度用尽（429）即停。
+let ehDetail = null;   // { gid, token, total, original, p, hasMore, loading, io, urls, cells, active, pageIo, ctl, blobs, halted }
 
-// 灯箱用的地址数组：每个元素是「按页码现解析现取大图」的服务端地址。
-// 故意传同一个数组对象给 LB——数组随翻页增长，灯箱里按方向键也就能翻到后来加载的页。
-const ehPageUrl = (im) =>
-  `/api/eh/page?gid=${ehDetail.gid}&token=${enc(ehDetail.token)}&page=${im.index}&key=${enc(im.key)}`;
+const EH_PAGE_PARALLEL = 2;
+
+// 「按页码现解析现取大图」的服务端地址。sample=1 只要站点显示图（网格用，不取原图）。
+const ehPageUrl = (im, sample) =>
+  `/api/eh/page?gid=${ehDetail.gid}&token=${enc(ehDetail.token)}&page=${im.index}&key=${enc(im.key)}`
+  + (sample ? '&sample=1' : '');
+
+// 停掉一本详情的全部后台活动：下拉翻页、可见性监听、在途的图片请求，并释放已显示的图
+function ehStopDetail(dt) {
+  if (!dt) return;
+  if (dt.io) { dt.io.disconnect(); dt.io = null; }
+  if (dt.pageIo) { dt.pageIo.disconnect(); dt.pageIo = null; }
+  if (dt.ctl) dt.ctl.abort();
+  dt.halted = true;
+  (dt.blobs || []).forEach(u => URL.revokeObjectURL(u));
+  dt.blobs = [];
+}
 
 // 点画廊卡进入：先要第一页（元数据 + 前 20 张缩略图），其余随下拉补齐
 async function ehOpenGallery(g) {
@@ -242,13 +280,15 @@ async function ehOpenGallery(g) {
   ehShowDetailPane();
   const box = $('ehDetailPane');
   box.innerHTML = '<div class="empty"><span class="spin"></span> 正在获取画廊内容…</div>';
-  $('count').textContent = g.title || String(g.gid);
+  // 标题已写在详情页里，计数行不再重复
+  $('count').textContent = '';
   window.scrollTo(0, 0);
 
-  if (ehDetail && ehDetail.io) ehDetail.io.disconnect();
-  if (ehDetail && ehDetail.thumbIo) ehDetail.thumbIo.disconnect();
-  ehDetail = { gid: g.gid, token: g.token, total: g.files || 0, p: 0, hasMore: true, loading: false,
-               io: null, thumbIo: null, urls: [] };
+  ehStopDetail(ehDetail);
+  ehDetail = { gid: g.gid, token: g.token, total: g.files || 0, original: false, p: 0, hasMore: true,
+               loading: false, io: null, urls: [], cells: [], active: 0, pageIo: null,
+               ctl: new AbortController(), blobs: [], halted: false, g: null };
+  ehUpdateToolbarBtns();   // 上一本的「下载 / 打开」先收起，等这本的信息到了再亮
 
   let d;
   try { d = await api(`/api/eh/gallery?gid=${g.gid}&token=${enc(g.token)}&p=0`); }
@@ -257,34 +297,16 @@ async function ehOpenGallery(g) {
   box.innerHTML = '';
   if (d.error) { box.appendChild(el('div', 'empty', d.error)); return; }
   ehDetail.total = d.total || ehDetail.total;
-  ehRenderGallery(box, d.gallery || g, d.images || [], !!d.hasMore, gen);
+  ehDetail.original = !!d.original;
+  ehDetail.g = d.gallery || g;
+  ehRenderGallery(box, ehDetail.g, d.images || [], !!d.hasMore, gen);
+  ehUpdateToolbarBtns();
 }
 
-// 详情结构对齐媒体库详情页（.detail > .dtop > .gallery + .fields），下面再接整本图片网格
+// 详情结构对齐媒体库详情页（.detail > .dtop > .gallery + .fields），下面再接整本图片网格。
+// 「下载 / 打开」在共用搜索工具栏上（ehUpdateToolbarBtns），详情页自己不另起操作条
 function ehRenderGallery(box, g, images, hasMore, gen) {
   const done = g.state === '已品悦';
-  const busy = g.state === '下载中' || g.state === '已下载';
-  const key = ehKey(g);
-
-  const bar = el('div', 'toolbar');
-  if (done || busy) {
-    const b = el('button', 'icon-btn', done ? '已下载' : g.state); b.disabled = true;
-    bar.appendChild(b);
-  } else {
-    const b = el('button', 'icon-btn primary', '下载本篇');
-    b.onclick = async () => {
-      await ehDownloadOne(key, b);
-      const it = ehItems.find(x => ehKey(x) === key);
-      if (it && it.state) { b.textContent = it.state; b.disabled = true; b.classList.remove('primary'); }
-    };
-    bar.appendChild(b);
-  }
-  bar.appendChild(el('div', 'grow'));
-  const open = el('a', 'icon-btn', '在站点打开');
-  open.href = `https://e-hentai.org/g/${g.gid}/${g.token}/`;
-  open.target = '_blank'; open.rel = 'noreferrer';
-  bar.appendChild(open);
-  box.appendChild(bar);
 
   const root = el('div', 'detail');
   root.appendChild(el('h1', null, g.title || String(g.gid)));
@@ -328,22 +350,20 @@ function ehRenderGallery(box, g, images, hasMore, gen) {
 
   // 下半：整本图片
   root.appendChild(el('h1', 'fb-subtitle', `全部图片（${ehDetail.total || g.files || '?'} 页）`));
+  const notice = el('div', 'ehnotice'); notice.id = 'ehPageNotice';
+  root.appendChild(notice);
   const grid = el('div', 'ehgrid'); grid.id = 'ehPageGrid';
   root.appendChild(grid);
   const more = el('div', 'ehmore'); more.id = 'ehPageMore';
   root.appendChild(more);
   box.appendChild(root);
 
-  // 缩略图本身也懒加载：滚到跟前才给它贴底图。
-  // 20 张共用一张雪碧图，露出一张就把这一批都带出来了，不会逐张发请求。
-  ehDetail.thumbIo = new IntersectionObserver(es => {
-    es.forEach(e => {
-      if (!e.isIntersecting) return;
-      const t = e.target;
-      if (t.dataset.bg) { t.style.backgroundImage = `url("${t.dataset.bg}")`; delete t.dataset.bg; }
-      ehDetail.thumbIo.unobserve(t);
-    });
-  }, { rootMargin: '300px' });
+  // 格子进入视口上下一屏就记为「想要」，由 ehPumpPages 按页码顺序挑着取（滚走了就让给新露出来的）
+  const dt = ehDetail;
+  dt.pageIo = new IntersectionObserver(es => {
+    es.forEach(e => { const c = e.target._ehCell; if (c) c.near = e.isIntersecting; });
+    ehPumpPages(dt);
+  }, { rootMargin: '600px 0px' });
 
   ehAppendThumbs(grid, images);
   ehDetail.hasMore = hasMore;
@@ -351,34 +371,75 @@ function ehRenderGallery(box, g, images, hasMore, gen) {
 }
 
 function ehAppendThumbs(grid, images) {
+  const dt = ehDetail;
   const frag = document.createDocumentFragment();
   images.forEach(im => {
-    ehDetail.urls.push(ehPageUrl(im));
-    const idx = ehDetail.urls.length - 1;
+    // 灯箱不取原图时与网格同一地址，点开即命中浏览器缓存，不再多耗一次额度
+    dt.urls.push(ehPageUrl(im, !dt.original));
+    const idx = dt.urls.length - 1;
 
     const cell = el('div', 'ehcell');
+    // 格子沿用站点给的单格尺寸（同一本画廊内固定），真图按比例缩进格子里
     const t = el('div', 'ehthumb');
-    // 站点两套版式：逐张缩略图直接铺满；雪碧图则按格宽定位裁出那一格
-    if (im.sprite) {
-      t.style.width = (im.w || 100) + 'px';
-      t.style.height = (im.h || 140) + 'px';
-      t.style.backgroundPosition = `-${im.x || 0}px 0`;
-      t.dataset.bg = ehImg(im.sprite);
-    } else if (im.thumb) {
-      t.style.width = (im.w || 100) + 'px';
-      t.style.height = (im.h || 140) + 'px';
-      t.style.backgroundSize = 'cover';
-      t.dataset.bg = ehImg(im.thumb);
-    }
+    t.style.width = (im.w || 200) + 'px';
+    t.style.height = (im.h || 283) + 'px';
     t.title = im.name || ('Page ' + im.index);
     // 点开即从这一页起翻；urls 是活数组，后面加载进来的页在灯箱里也能翻到
-    t.onclick = () => LB.open(ehDetail.urls, idx);
+    t.onclick = () => LB.open(dt.urls, idx);
+    const img = el('img');
+    img.alt = '';
+    t.appendChild(img);
     cell.appendChild(t);
     cell.appendChild(el('div', 'ehnum', String(im.index)));
     frag.appendChild(cell);
-    ehDetail.thumbIo.observe(t);
+
+    const c = { thumb: t, img, url: ehPageUrl(im, true), near: false, state: 'idle' };
+    t._ehCell = c;
+    dt.cells.push(c);
+    dt.pageIo.observe(t);
   });
   grid.appendChild(frag);
+}
+
+// 取下一张：视口附近、还没取过的格子里页码最小的那张。cells 按页码追加，所以 find 即按顺序
+function ehPumpPages(dt) {
+  while (!dt.halted && dt.active < EH_PAGE_PARALLEL) {
+    const c = dt.cells.find(x => x.near && x.state === 'idle');
+    if (!c) return;
+    ehLoadPage(dt, c);
+  }
+}
+
+async function ehLoadPage(dt, c) {
+  c.state = 'loading';
+  dt.active++;
+  c.thumb.classList.add('loading');
+  try {
+    // 用 fetch 而不是直接给 img.src：要认出 429（看图额度用尽），img 的 onerror 看不到状态码
+    const r = await fetch(c.url, { signal: dt.ctl.signal });
+    if (r.status === 429) {
+      c.state = 'idle';
+      dt.halted = true;
+      const n = $('ehPageNotice');
+      if (n) n.textContent = 'E-Hentai 看图额度已用尽，已暂停加载图片（额度恢复后重新打开本篇即可；点格子仍可单独查看）';
+      return;
+    }
+    if (!r.ok) throw new Error(String(r.status));
+    const src = URL.createObjectURL(await r.blob());
+    if (dt.halted) { URL.revokeObjectURL(src); return; }
+    dt.blobs.push(src);
+    await new Promise((ok, fail) => { c.img.onload = ok; c.img.onerror = fail; c.img.src = src; });
+    c.state = 'done';
+    c.thumb.classList.add('done');
+  } catch (e) {
+    if (dt.halted) return;
+    c.state = 'failed';
+    c.thumb.classList.add('failed');
+  } finally {
+    c.thumb.classList.remove('loading');
+    dt.active--;
+    ehPumpPages(dt);
+  }
 }
 
 // 下拉到底自动加载下一列表页（每页 20 张）

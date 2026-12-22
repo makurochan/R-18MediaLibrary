@@ -504,6 +504,7 @@ public static class WebServer
                 case "/api/thumb": await ApiThumbAsync(stream, req); break;
                 case "/api/posturls": await ApiPostUrlsAsync(stream, req); break;
                 case "/api/checkhost": await ApiCheckHostAsync(stream, req); break;
+                case "/api/aspoststate": ApiAsPostState(stream, req); break;
                 case "/api/downtargets": ApiDownTargets(stream); break;
                 case "/api/enqueue": await ApiEnqueueAsync(stream, req); break;
                 case "/api/autodownload": await ApiAutoDownloadAsync(stream, req); break;
@@ -601,7 +602,7 @@ public static class WebServer
     [
         "/api/makeralias", "/api/makersettings", "/api/toggle", "/api/movework", "/api/delwork", "/api/runexe",
         "/api/img2video", "/api/img2video/cancel",
-        "/api/enqueue", "/api/autodownload", "/api/combine", "/api/checkhost",
+        "/api/enqueue", "/api/autodownload", "/api/combine", "/api/checkhost", "/api/aspoststate",
         "/api/engine", "/api/reparse", "/api/reparseall", "/api/pausework", "/api/resumework",
         "/api/deletework", "/api/research", "/api/clearall", "/api/clearnolink", "/api/clearinvalid", "/api/mark", "/api/dislike",
         "/api/fanbox/enqueue", "/api/account/check", "/api/account/logout",
@@ -2034,9 +2035,15 @@ public static class WebServer
         SearchCache[id] = work;
         // 论坛搜索失败（不是「没搜到」）：照样回作品信息，但带上错误，前端不至于显示成「0 个结果」
         var searchFailed = searchTask.Result == null;
-        var results = (searchTask.Result ?? []).Select(r => new
+        var found = searchTask.Result ?? [];
+        // 已确认下不了的帖子照样列出（标 dead，前端不再自动扫它）；全是这种帖子即记成「AS · 无」
+        var dead = AsDeadPosts.Lookup(found.Select(r => r.Url));
+        if (!searchFailed)
+            AsScanCache.Store(id, found.Count(r => !dead.ContainsKey(r.Url)));
+        var results = found.Select(r => new
         {
             title = r.Title, minor = r.Minor, snippet = TrimSnippet(r.Snippet), url = r.Url, thumb = r.Thumb,
+            dead = dead.GetValueOrDefault(r.Url),
         });
         WriteJson(stream, 200, new
         {
@@ -2152,8 +2159,10 @@ public static class WebServer
         int count;
         try
         {
-            // 请求失败与「0 条结果」分开：失败回 -1、不写 7 天无结果缓存
-            count = (await AnimeSharing.TrySearchWorkAsync(id))?.Count ?? -1;
+            // 请求失败与「0 条结果」分开：失败回 -1、不写 7 天无结果缓存。
+            // 只数还能下的帖子：已确认没链接 / 链接全失效的帖子不算（全是这种即「AS · 无」）
+            var posts = await AnimeSharing.TrySearchWorkAsync(id);
+            count = posts == null ? -1 : AsDeadPosts.Usable(posts).Count;
             if (count < 0)
             {
                 WriteJson(stream, 200, new { id, count = -1 });
@@ -2168,6 +2177,47 @@ public static class WebServer
         AsScanCache.Store(id, count);
         // 本次扫出无结果 → 返回新的倒计时（≈7 天）
         WriteJson(stream, 200, new { id, count, remainSec = count == 0 ? AsScanCache.RemainSeconds(id) : 0 });
+    }
+
+    /// <summary>
+    /// 帖子列表扫完后回报结论（链接检测在前端逐组发 /api/checkhost，服务端看不到整帖）：
+    /// url + dead —— 该帖链接全部失效（记 invalid）/ 有有效链接（撤销）；
+    /// id + allDead —— 该作品的帖子全是死帖，记成「AS · 无」，回倒计时秒数供社团网格角标使用。
+    /// </summary>
+    private static void ApiAsPostState(NetworkStream stream, Request req)
+    {
+        string id = "", url = "";
+        bool? dead = null;
+        var allDead = false;
+        try
+        {
+            using var doc = JsonDocument.Parse(Encoding.UTF8.GetString(req.Body));
+            var root = doc.RootElement;
+            id = (root.TryGetProperty("id", out var i) ? i.GetString() ?? "" : "").ToUpperInvariant();
+            url = root.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
+            if (root.TryGetProperty("dead", out var d) && d.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                dead = d.GetBoolean();
+            allDead = root.TryGetProperty("allDead", out var a) && a.ValueKind == JsonValueKind.True;
+        }
+        catch (Exception)
+        {
+            // 解析失败按非法请求处理
+        }
+        // 帖子地址只收论坛的 threads/xxx 路径（同搜索结果的 url）
+        if (url.Length is > 0 and < 512 && dead is { } isDead && url.Contains("threads/", StringComparison.Ordinal))
+        {
+            if (isDead)
+                AsDeadPosts.Mark(url, AsDeadPosts.Invalid);
+            else
+                AsDeadPosts.Unmark(url, AsDeadPosts.Invalid);
+        }
+        long remainSec = 0;
+        if (allDead && WorkIdRe.IsMatch(id))
+        {
+            AsScanCache.Store(id, 0);
+            remainSec = AsScanCache.RemainSeconds(id);
+        }
+        WriteJson(stream, 200, new { ok = true, remainSec });
     }
 
     private static string TrimSnippet(string snippet) =>
@@ -2446,8 +2496,11 @@ public static class WebServer
                 NoteForumResult(posts != null);
                 if (posts == null)
                     return ResolveOutcome.Retry;
+                posts = AsDeadPosts.Usable(posts);
                 AsScanCache.Store(id, posts.Count);
             }
+            else
+                posts = AsDeadPosts.Usable(posts);   // 已确认没链接 / 链接全失效的帖子不再抓、不再测
 
             PostCombiner.PostAssembly? best = null;            // 最优「完整」组合（rapidgator 覆盖最多者）
             List<string>? bestPartial = null; var bestPartialCount = 0;   // 退路：凑不齐时用有效分卷最多的部分集
@@ -2473,9 +2526,11 @@ public static class WebServer
                 if (urls.Count == 0)
                     continue;
 
-                var asm = await PostCombiner.AssembleAsync(urls, client, () => PlaceholderAlive(placeholder));
+                var checks = new Dictionary<string, bool>();
+                var asm = await PostCombiner.AssembleAsync(urls, client, () => PlaceholderAlive(placeholder), checks);
                 if (!PlaceholderAlive(placeholder))
                     return ResolveOutcome.Done;
+                AsDeadPosts.NoteChecks(post.Url, urls, checks);
                 if (asm == null)
                     continue;
                 scanned++;
@@ -3025,8 +3080,10 @@ public static class WebServer
             return;
         }
         PostCombiner.PostAssembly? asm;
+        var checks = new Dictionary<string, bool>();
         using (var client = LinkChecker.MakeClient())
-            asm = await PostCombiner.AssembleAsync(urls, client);
+            asm = await PostCombiner.AssembleAsync(urls, client, checks: checks);
+        AsDeadPosts.NoteChecks(postUrl, urls, checks);
         if (asm == null || asm.Urls.Count == 0)
         {
             WriteJson(stream, 200, new { ok = false, error = "所有网盘分卷均失效，无可用下载" });
@@ -3303,8 +3360,8 @@ public static class WebServer
     {
         var id = ReadStringField(req.Body, "id");
         if (id.Length > 0)
-            Db.Execute("UPDATE \"works\" SET \"state\" = '已品悦' WHERE \"work_id\" = @w AND \"state\" = '已下载'",
-                ("@w", id));
+            Db.Execute("UPDATE \"works\" SET \"state\" = '已品悦', \"lib_time\" = @t WHERE \"work_id\" = @w AND \"state\" = '已下载'",
+                ("@w", id), ("@t", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.ffffff")));
         WriteJson(stream, 200, new { ok = true });
     }
 
@@ -4256,6 +4313,8 @@ public static class WebServer
         {
             gallery,
             total,
+            // 灯箱是否会取原图（见 ApiEhPageImageAsync）：不取时网格与灯箱用同一地址，点开即命中浏览器缓存
+            original = AppConfig.EhentaiOriginal && EhentaiApi.HasCookie,
             images = pages.Where(x => x.HasThumb).Select(x => new
             {
                 index = x.Index,
@@ -4286,6 +4345,8 @@ public static class WebServer
     /// 站点每张图的直链都藏在它自己的图片页里、与访问者 IP 绑定又会过期，没法预先算好交给前端。
     /// 做成「一个页码一个地址」之后，灯箱只要把页码排成数组就能前后翻，
     /// 而浏览器显示到哪张才请求哪张——既是天然的懒加载，也不会为没看的图白耗看图额度。
+    /// 详情页网格带 <c>sample=1</c>：只要站点显示图（≤1280px），不按设置去取原图——格子才两三百像素宽，
+    /// 原图动辄几 MB、更耗额度。
     /// </summary>
     private static async Task ApiEhPageImageAsync(NetworkStream stream, Request req)
     {
@@ -4298,7 +4359,8 @@ public static class WebServer
         }
 
         var pageUrl = $"{EhentaiApi.Origin}/s/{key.ToLowerInvariant()}/{gref.Gid}-{page}";
-        var link = await EhentaiApi.ResolveImageAsync(pageUrl, AppConfig.EhentaiOriginal);
+        var original = AppConfig.EhentaiOriginal && req.Query.GetValueOrDefault("sample") != "1";
+        var link = await EhentaiApi.ResolveImageAsync(pageUrl, original);
         if (!link.Ok || !IsEhentaiUrl(link.Url))
         {
             // 额度用尽单独回 429，前端好照实提示，不至于看着像图坏了
@@ -4711,12 +4773,15 @@ public static class WebServer
         _ => "ORDER BY COUNT(*) DESC",
     };
 
+    // 0=入库时间↓（默认） 1=入库时间↑ 2=发售日↓ 3=发售日↑ 4=作品号↓ 5=作品号↑；与 Web WORK_SORTS、WPF WorkSortOptions 同序
     private static string WorkOrderClause(int sort) => sort switch
     {
-        1 => "ORDER BY {p}\"sell_date\" ASC",
-        2 => "ORDER BY {p}\"work_id\" DESC",
-        3 => "ORDER BY {p}\"work_id\" ASC",
-        _ => "ORDER BY {p}\"sell_date\" DESC",
+        1 => "ORDER BY {p}\"lib_time\" IS NULL, {p}\"lib_time\" ASC, {p}\"work_id\" ASC",
+        2 => "ORDER BY {p}\"sell_date\" DESC",
+        3 => "ORDER BY {p}\"sell_date\" ASC",
+        4 => "ORDER BY {p}\"work_id\" DESC",
+        5 => "ORDER BY {p}\"work_id\" ASC",
+        _ => "ORDER BY {p}\"lib_time\" DESC, {p}\"work_id\" DESC",
     };
 
     private static int GetInt(Request req, string key) =>

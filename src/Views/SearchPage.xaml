@@ -31,7 +31,7 @@
                     <Button x:Name="FanboxBackButton" Margin="0,0,8,0"
                             Visibility="Collapsed" Click="FanboxBack_Click" Content="返回" />
                     <Button x:Name="EhentaiBackButton" Margin="0,0,8,0"
-                            Visibility="Collapsed" Click="EhentaiBack_Click" Content="← 返回搜索结果" />
+                            Visibility="Collapsed" Click="EhentaiBack_Click" Content="返回搜索结果" />
                     <Button x:Name="PixivBackButton" Margin="0,0,8,0"
                             Visibility="Collapsed" Click="PixivBack_Click" Content="返回" />
                 </StackPanel>
@@ -53,6 +53,15 @@
                         Click="FanboxDownload_Click" Content="下载" />
                 <!-- 作家监控的列表与间隔在「作品监控」页里管，这里不再放入口；
                      添加监控仍在作家主页的选择条上（「+ 监控作家」） -->
+                <!-- E-Hentai 详情页的「下载 / 打开」：同样常驻工具栏（详情页不另起操作条，对齐 Web ehUpdateToolbarBtns）；
+                     与 FANBOX 的下载按钮同占一列，两者按来源互斥显示 -->
+                <StackPanel Grid.Column="5" Orientation="Horizontal">
+                    <Button x:Name="EhentaiDownloadButton" Margin="8,0,0,0"
+                            Visibility="Collapsed" Style="{StaticResource AccentButton}"
+                            Click="EhentaiDownload_Click" Content="下载" />
+                    <Button x:Name="EhentaiOpenButton" Margin="8,0,0,0"
+                            Visibility="Collapsed" Click="EhentaiOpen_Click" Content="打开" ToolTip="在站点打开" />
+                </StackPanel>
                 <!-- pixiv 详情页的「下载」：与 FANBOX 同样常驻工具栏（详情页不另起操作条） -->
                 <Button x:Name="PixivDownloadButton" Grid.Column="6" Margin="8,0,0,0"
                         Visibility="Collapsed" Style="{StaticResource AccentButton}"

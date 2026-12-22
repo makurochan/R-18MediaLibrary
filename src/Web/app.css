@@ -524,6 +524,9 @@
   .vtop { display: flex; align-items: center; gap: 8px; padding: 10px max(12px, env(safe-area-inset-left)); flex: none; }
   .vtop .vtitle { flex: 1; color: #ddd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
   .voverlay video { flex: 1; min-height: 0; max-width: 96vw; max-height: 100%; background: #000; margin: 0 auto; }
+  .vbar { display: flex; justify-content: center; align-items: center; gap: 8px; flex: none;
+          padding: 10px max(12px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-bottom)); }
+  .vbar .icon-btn { min-width: 96px; }
 
   /* 远程串流（stream.js）：顶栏 + 画面 + 触屏按键 */
   .soverlay { position: fixed; inset: 0; background: #000; z-index: 66; display: none; flex-direction: column; }
@@ -635,14 +638,26 @@
   .icon-btn.danger { color: #f87171; border-color: #6b3030; }
   .icon-btn.danger:hover { border-color: #f87171; }
 
-/* E-Hentai 详情页的整本图片网格：缩略图多为站点的雪碧图，按格宽定位裁出单张 */
+/* E-Hentai 详情页的整本图片网格：格子按站点的单格尺寸，每格按页码顺序逐张换成该页真图（ehLoadPage） */
 .ehgrid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .ehcell { position: relative; line-height: 0; }
 .ehthumb {
-  background-repeat: no-repeat; background-color: var(--card);
+  position: relative; overflow: hidden; background: var(--surface2);
   border-radius: 4px; cursor: pointer; display: block;
 }
 .ehthumb:hover { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ehthumb img { width: 100%; height: 100%; object-fit: contain; display: block; opacity: 0; transition: opacity .2s; }
+.ehthumb.done img { opacity: 1; }
+/* 正在取的那几格转圈；取不到的标一个叉（点开灯箱会再试一次） */
+.ehthumb.loading::after, .ehthumb.failed::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 20px; height: 20px; margin: -12px 0 0 -12px;
+}
+.ehthumb.loading::after {
+  border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: sp .7s linear infinite;
+}
+.ehthumb.failed::after { content: "✕"; color: var(--muted); font-size: 18px; line-height: 20px; text-align: center; }
+.ehnotice:empty { display: none; }
+.ehnotice { margin-top: 10px; color: #f87171; font-size: 13px; }
 .ehnum {
   position: absolute; left: 3px; bottom: 3px; padding: 0 5px;
   background: rgba(0,0,0,.66); color: #fff; font-size: 11px; line-height: 16px; border-radius: 3px;

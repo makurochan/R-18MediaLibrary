@@ -340,6 +340,42 @@ function hideVideo() {
   const v = $('vplayer'); v.pause(); v.removeAttribute('src'); v.load();
   $('videoOverlay').classList.remove('show'); videoQueue = []; videoIndex = -1;
 }
+// 快进 / 快退步长：浏览器自带控件固定 ±10 秒（双击 / 方向键），这里给一个可选步长，按设备记住
+const VIDEO_STEPS = [5, 10, 30, 60, 180, 300];
+let videoStep = (() => { try { const s = +localStorage.getItem('videoStep'); return VIDEO_STEPS.includes(s) ? s : 30; } catch (e) { return 30; } })();
+function videoStepLabel(s) { return s < 60 ? s + ' 秒' : s / 60 + ' 分钟'; }
+function setVideoStep(s) {
+  s = +s; if (!VIDEO_STEPS.includes(s)) return;
+  videoStep = s;
+  try { localStorage.setItem('videoStep', String(s)); } catch (e) { }
+  syncVideoStep();
+}
+function syncVideoStep() {
+  const label = videoStepLabel(videoStep);
+  $('vstep').value = String(videoStep);
+  $('vback').textContent = '« ' + label;
+  $('vfwd').textContent = label + ' »';
+}
+function videoSeek(dir, el) {
+  const v = el || $('vplayer');
+  if (!v.src || !isFinite(v.duration)) return;
+  v.currentTime = Math.min(Math.max(0, v.currentTime + dir * videoStep), Math.max(0, v.duration - 0.1));
+}
+syncVideoStep();
+// 方向键用这里的步长，盖过浏览器自带的固定步长（焦点在步长下拉框上时让它自己处理方向键）
+document.addEventListener('keydown', e => {
+  if (!videoOpen || e.altKey || e.ctrlKey || e.metaKey || e.target === $('vstep')) return;
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  e.preventDefault(); e.stopPropagation();
+  videoSeek(e.key === 'ArrowLeft' ? -1 : 1);
+}, true);
+// 锁屏 / 通知栏 / 耳机上的快进快退键也走同一步长（没在看视频时作用于底部音频条）
+if ('mediaSession' in navigator) {
+  try {
+    navigator.mediaSession.setActionHandler('seekbackward', () => videoSeek(-1, videoOpen ? null : $('aplayer')));
+    navigator.mediaSession.setActionHandler('seekforward', () => videoSeek(1, videoOpen ? null : $('aplayer')));
+  } catch (e) { }
+}
 $('vplayer').addEventListener('ended', videoNext);   // 自然结束自动续播下一个
 $('videoOverlay').addEventListener('click', e => { if (e.target.id === 'videoOverlay') closeVideo(); });
 
